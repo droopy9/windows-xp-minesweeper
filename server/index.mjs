@@ -1,0 +1,482 @@
+/* ------------------------------------------------------------------ *
+ * Desktop back end
+ *
+ * Two jobs, both of which the browser cannot do on its own:
+ *
+ *  1. /api/pump/*  — proxies pump.fun. Their API answers 403 to any
+ *     request carrying a browser Origin, and the site itself sets
+ *     `frame-ancestors 'self'`, so neither fetch() nor an iframe works
+ *     from the page. A server-side hop is the only route to live data.
+ *
+ *  2. /ws          — the ICQ chat relay. Everyone on the desktop shares
+ *     one lobby; the server owns nicknames, presence and history.
+ *
+ * No database, no auth: history lives in memory and is deliberately
+ * short-lived.
+ * ------------------------------------------------------------------ */
+
+import { createServer } from 'node:http'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { extname, join, normalize, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { WebSocketServer } from 'ws'
+import { allowImage, isAllowedImage, thumbnail } from './images.mjs'
+import {
+  getLive,
+  liveStatus,
+  setSolUsdFromRest,
+  startPumpLive,
+} from './pumplive.mjs'
+import {
+  MODES,
+  identify,
+  onChange,
+  setWallet,
+  startScheduler,
+  state as leaderboardState,
+  submitScore,
+} from './leaderboard.mjs'
+import { payoutStatus } from './payouts.mjs'
+
+const PORT = Number(process.env.PORT ?? 8787)
+const PUMP_API = 'https://frontend-api-v3.pump.fun'
+
+// pump.fun rejects requests that look like they came from a browser tab,
+// so present as a plain desktop client and send no Origin.
+const UPSTREAM_HEADERS = {
+  'user-agent':
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  accept: 'application/json',
+}
+
+/* ------------------------------------------------------------------ *
+ * pump.fun proxy
+ * ------------------------------------------------------------------ */
+
+const PAGE = 70 // the upstream hard cap per request
+const CACHE_MS = 8_000
+const cache = new Map()
+
+const SORTS = {
+  new: { sort: 'created_timestamp', order: 'DESC' },
+  top: { sort: 'market_cap', order: 'DESC' },
+  active: { sort: 'last_trade_timestamp', order: 'DESC' },
+}
+
+async function fetchPage(sortKey, offset) {
+  const s = SORTS[sortKey] ?? SORTS.new
+  const url =
+    `${PUMP_API}/coins?offset=${offset}&limit=${PAGE}` +
+    `&sort=${s.sort}&order=${s.order}&includeNsfw=false`
+
+  const res = await fetch(url, { headers: UPSTREAM_HEADERS })
+  if (!res.ok) throw new Error(`pump.fun responded ${res.status}`)
+  const body = await res.json()
+  return Array.isArray(body) ? body : []
+}
+
+/** The upstream ignores its own searchTerm param, so paginate and filter here. */
+async function getCoins({ sort, query, pages }) {
+  const key = `${sort}:${pages}`
+  const hit = cache.get(key)
+  const now = Date.now()
+
+  let raw
+  if (hit && now - hit.at < CACHE_MS) {
+    raw = hit.data
+  } else {
+    const batches = await Promise.all(
+      Array.from({ length: pages }, (_, i) => fetchPage(sort, i * PAGE).catch(() => [])),
+    )
+    raw = batches.flat()
+    cache.set(key, { at: now, data: raw })
+  }
+
+  // The REST payload carries both SOL and USD caps, which is where the
+  // live feed gets its conversion rate from.
+  setSolUsdFromRest(raw)
+
+  const seen = new Set()
+  let coins = []
+  for (const c of raw) {
+    if (!c?.mint || seen.has(c.mint)) continue
+    seen.add(c.mint)
+    if (c.image_uri) allowImage(c.image_uri)
+    coins.push({
+      mint: c.mint,
+      name: c.name ?? '',
+      symbol: c.symbol ?? '',
+      description: (c.description ?? '').slice(0, 240),
+      image: c.image_uri ?? null,
+      marketCap: c.usd_market_cap ?? null,
+      athMarketCap: c.ath_market_cap ?? null,
+      created: c.created_timestamp ?? null,
+      lastTrade: c.last_trade_timestamp ?? null,
+      replies: c.reply_count ?? 0,
+      twitter: c.twitter ?? null,
+      website: c.website ?? null,
+      complete: Boolean(c.complete),
+      creator: c.creator ?? null,
+    })
+  }
+
+  const q = (query ?? '').trim().toLowerCase()
+  if (q) {
+    coins = coins.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.symbol.toLowerCase().includes(q) ||
+        c.mint.toLowerCase().startsWith(q) ||
+        c.description.toLowerCase().includes(q),
+    )
+  }
+
+  return coins
+}
+
+/* ------------------------------------------------------------------ *
+ * Static files
+ *
+ * In development Vite serves the app and proxies /api and /ws here. In
+ * production this server serves the built output too, so the page, the
+ * proxy and the socket all share one origin and one process.
+ * ------------------------------------------------------------------ */
+
+const DIST = resolve(fileURLToPath(new URL('../dist', import.meta.url)))
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+}
+
+async function serveStatic(req, res, pathname) {
+  // normalize() collapses any ../ before we join, so requests cannot
+  // escape dist/.
+  const rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '')
+  let file = join(DIST, rel)
+  if (!file.startsWith(DIST + sep) && file !== DIST) return false
+
+  let info = await stat(file).catch(() => null)
+  if (info?.isDirectory()) {
+    file = join(file, 'index.html')
+    info = await stat(file).catch(() => null)
+  }
+  if (!info?.isFile()) {
+    // Single-page app: unknown paths fall back to the shell.
+    file = join(DIST, 'index.html')
+    info = await stat(file).catch(() => null)
+    if (!info?.isFile()) return false
+  }
+
+  const ext = extname(file).toLowerCase()
+  const immutable = file.includes(`${sep}assets${sep}`)
+  res.writeHead(200, {
+    'content-type': MIME[ext] ?? 'application/octet-stream',
+    'content-length': info.size,
+    'cache-control': immutable
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache',
+  })
+  createReadStream(file).pipe(res)
+  return true
+}
+
+function json(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+  })
+  res.end(body)
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+
+  if (url.pathname === '/api/health') {
+    return json(res, 200, { ok: true, clients: clients.size })
+  }
+
+  // The socket pushes this live; the endpoint exists for anything that
+  // wants a snapshot without opening one.
+  if (url.pathname === '/api/leaderboard') {
+    return json(res, 200, leaderboardState())
+  }
+
+  if (url.pathname === '/api/payouts') {
+    return json(res, 200, payoutStatus())
+  }
+
+  if (url.pathname === '/api/pump/coins') {
+    const sort = url.searchParams.get('sort') ?? 'new'
+    const query = url.searchParams.get('q') ?? ''
+    // Searching needs a wider net than plain browsing does.
+    const pages = query.trim() ? 4 : 1
+    try {
+      const coins = await getCoins({ sort, query, pages })
+      // On the "newest" board, anything the socket has seen since the last
+      // upstream poll belongs at the top. Merge by mint so a coin that has
+      // since appeared in the REST feed is not listed twice.
+      let merged = coins
+      if (sort === 'new' && !query.trim()) {
+        const known = new Set(coins.map((c) => c.mint))
+        merged = [...getLive().filter((c) => !known.has(c.mint)), ...coins]
+      }
+      return json(res, 200, { coins: merged.slice(0, 120), sort, query, live: liveStatus() })
+    } catch (err) {
+      return json(res, 502, { error: String(err instanceof Error ? err.message : err) })
+    }
+  }
+
+  if (url.pathname === '/api/pump/img') {
+    const target = url.searchParams.get('u') ?? ''
+    if (!isAllowedImage(target)) {
+      // Not a URL this server has seen in a feed — refuse rather than fetch.
+      return json(res, 403, { error: 'image not from a known coin' })
+    }
+    try {
+      const { body, type } = await thumbnail(target)
+      res.writeHead(200, {
+        'content-type': type,
+        'content-length': body.length,
+        'cache-control': 'public, max-age=86400, immutable',
+        'access-control-allow-origin': '*',
+      })
+      return res.end(body)
+    } catch {
+      return json(res, 502, { error: 'image unavailable' })
+    }
+  }
+
+  if (url.pathname === '/api/pump/coin') {
+    const mint = url.searchParams.get('mint') ?? ''
+    if (!/^[A-Za-z0-9]{32,48}$/.test(mint)) return json(res, 400, { error: 'bad mint' })
+    try {
+      const r = await fetch(`${PUMP_API}/coins/${mint}`, { headers: UPSTREAM_HEADERS })
+      if (!r.ok) return json(res, r.status, { error: `upstream ${r.status}` })
+      return json(res, 200, await r.json())
+    } catch (err) {
+      return json(res, 502, { error: String(err instanceof Error ? err.message : err) })
+    }
+  }
+
+  if (url.pathname.startsWith('/api/')) {
+    return json(res, 404, { error: 'not found' })
+  }
+
+  // Anything else is the built site, when there is one.
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const served = await serveStatic(req, res, url.pathname).catch(() => false)
+    if (served) return
+  }
+
+  json(res, 404, { error: 'not found' })
+})
+
+/* ------------------------------------------------------------------ *
+ * Chat
+ * ------------------------------------------------------------------ */
+
+const wss = new WebSocketServer({ server, path: '/ws' })
+
+/** ws -> { id, nick, lastSaid } */
+const clients = new Map()
+const history = []
+const HISTORY_MAX = 60
+const MAX_TEXT = 400
+const MIN_GAP_MS = 350
+
+let nextId = 1
+
+/** Strips control characters and collapses runaway whitespace. */
+function clean(value, max) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
+}
+
+function uniqueNick(wanted) {
+  const base = clean(wanted, 20) || 'Guest'
+  const taken = new Set([...clients.values()].map((c) => c.nick.toLowerCase()))
+  if (!taken.has(base.toLowerCase())) return base
+  for (let n = 2; n < 1000; n++) {
+    const candidate = `${base}${n}`
+    if (!taken.has(candidate.toLowerCase())) return candidate
+  }
+  return `${base}${Date.now() % 1000}`
+}
+
+function roster() {
+  return [...clients.values()]
+    .map((c) => ({ id: c.id, nick: c.nick }))
+    .sort((a, b) => a.nick.localeCompare(b.nick))
+}
+
+function broadcast(payload, except) {
+  const data = JSON.stringify(payload)
+  for (const ws of clients.keys()) {
+    if (ws === except) continue
+    if (ws.readyState === ws.OPEN) ws.send(data)
+  }
+}
+
+function record(entry) {
+  history.push(entry)
+  if (history.length > HISTORY_MAX) history.shift()
+}
+
+function send(ws, payload) {
+  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload))
+}
+
+wss.on('connection', (ws) => {
+  let joined = false
+
+  ws.on('message', (raw) => {
+    let msg
+    try {
+      msg = JSON.parse(String(raw))
+    } catch {
+      return
+    }
+    if (typeof msg !== 'object' || msg === null) return
+
+    if (msg.type === 'hello') {
+      if (joined) return
+      joined = true
+      const nick = uniqueNick(msg.nick)
+      const playerId = typeof msg.playerId === 'string' ? msg.playerId : null
+      const me = { id: nextId++, nick, playerId, lastSaid: 0 }
+      clients.set(ws, me)
+
+      // The same identity backs chat and the leaderboard.
+      const player = playerId ? identify({ playerId, nick }) : null
+
+      send(ws, {
+        type: 'welcome',
+        you: { id: me.id, nick, playerId, wallet: player?.wallet ?? null },
+        users: roster(),
+        history,
+        leaderboard: leaderboardState(),
+      })
+
+      const entry = { type: 'system', text: `${nick} has joined the chat.`, ts: Date.now() }
+      record(entry)
+      broadcast(entry, ws)
+      broadcast({ type: 'users', users: roster() })
+      return
+    }
+
+    const me = clients.get(ws)
+    if (!me) return
+
+    if (msg.type === 'say') {
+      const text = clean(msg.text, MAX_TEXT)
+      if (!text) return
+      const now = Date.now()
+      if (now - me.lastSaid < MIN_GAP_MS) return
+      me.lastSaid = now
+
+      const entry = { type: 'msg', id: me.id, nick: me.nick, text, ts: now }
+      record(entry)
+      broadcast(entry)
+      return
+    }
+
+    if (msg.type === 'score') {
+      const result = submitScore({
+        playerId: me.playerId,
+        nick: me.nick,
+        mode: msg.mode,
+        seconds: msg.seconds,
+      })
+      send(ws, { type: 'scoreResult', ...result, mode: msg.mode })
+      return
+    }
+
+    if (msg.type === 'wallet') {
+      const result = setWallet({ playerId: me.playerId, nick: me.nick, wallet: msg.wallet })
+      send(ws, { type: 'walletResult', ...result })
+      return
+    }
+
+    if (msg.type === 'nick') {
+      const wanted = uniqueNick(msg.nick)
+      if (wanted === me.nick) return
+      const entry = {
+        type: 'system',
+        text: `${me.nick} is now known as ${wanted}.`,
+        ts: Date.now(),
+      }
+      me.nick = wanted
+      record(entry)
+      broadcast(entry)
+      broadcast({ type: 'users', users: roster() })
+      send(ws, { type: 'you', you: { id: me.id, nick: me.nick } })
+    }
+  })
+
+  ws.on('close', () => {
+    const me = clients.get(ws)
+    clients.delete(ws)
+    if (!me) return
+    const entry = { type: 'system', text: `${me.nick} has left the chat.`, ts: Date.now() }
+    record(entry)
+    broadcast(entry)
+    broadcast({ type: 'users', users: roster() })
+  })
+
+  ws.on('error', () => ws.close())
+})
+
+// Drop half-open sockets so the roster does not fill with ghosts.
+const heartbeat = setInterval(() => {
+  for (const ws of clients.keys()) {
+    if (ws.readyState !== ws.OPEN) {
+      clients.delete(ws)
+      continue
+    }
+    ws.ping()
+  }
+}, 30_000)
+
+wss.on('close', () => clearInterval(heartbeat))
+
+// Leaderboard changes reach every open desktop over the same socket.
+onChange((payload) => broadcast(payload))
+startScheduler()
+
+// New mints are pushed straight through to every open browser window.
+startPumpLive((coins) => broadcast({ type: 'pumpLive', coins }))
+
+server.listen(PORT, () => {
+  const payouts = payoutStatus()
+  console.log(`desktop server on http://localhost:${PORT}`)
+  console.log(`  GET  /api/pump/coins?sort=new|top|active&q=`)
+  console.log(`  GET  /api/leaderboard`)
+  console.log(`  WS   /ws`)
+  console.log(`  modes: ${MODES.join(', ')}`)
+  if (payouts.enabled) {
+    console.log(`  payouts ENABLED — ${payouts.symbol} from ${payouts.treasury}`)
+    console.log(`  amounts: ${JSON.stringify(payouts.amounts)}`)
+  } else {
+    console.log(
+      `  payouts DISABLED — prizes are recorded but nothing is sent.` +
+        (payouts.missing.length ? ` Missing: ${payouts.missing.join(', ')}` : ''),
+    )
+  }
+})

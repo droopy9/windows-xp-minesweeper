@@ -1,0 +1,219 @@
+/* ------------------------------------------------------------------ *
+ * Minesweeper
+ *
+ * Everything is expressed as a multiple of --ms-scale so the board can
+ * be drawn at exactly 1x (authentic, what a mouse gets) or exactly 2x
+ * (what a fingertip needs) with no fractional pixels anywhere.
+ * ------------------------------------------------------------------ */
+
+.ms {
+  --ms-scale: 1;
+  --ms-cell: calc(16px * var(--ms-scale));
+  --ms-bevel: calc(2px * var(--ms-scale));
+  --ms-digit-w: calc(13px * var(--ms-scale));
+  --ms-digit-h: calc(23px * var(--ms-scale));
+  --ms-face: calc(17px * var(--ms-scale));
+
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-luna);
+}
+
+/* The silver interior, inset from the Luna window body. */
+.ms__frame {
+  margin: 0;
+  padding: calc(5px * var(--ms-scale));
+  background: var(--silver);
+  border: calc(3px * var(--ms-scale)) solid;
+  border-color: #fff #7b7b7b #7b7b7b #fff;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+}
+
+/* A Beginner board is narrower than the words "Minesweeper" plus three
+   caption buttons, so the frame can end up wider than the field. Keeping
+   the panel and the board in one content-width column means they always
+   line up with each other, and the slack falls symmetrically outside. */
+.ms__inner {
+  width: max-content;
+  height: max-content;
+}
+
+/* ------------------------------------------------------------------ *
+ * Status panel — counter, face, timer
+ * ------------------------------------------------------------------ */
+
+.ms__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(3px * var(--ms-scale)) calc(4px * var(--ms-scale));
+  margin-bottom: calc(5px * var(--ms-scale));
+  border: calc(2px * var(--ms-scale)) solid;
+  border-color: #7b7b7b #fff #fff #7b7b7b;
+  background: var(--silver);
+}
+
+/* -- LED counter --------------------------------------------------- */
+
+.ms__counter {
+  display: flex;
+  background: #000;
+  border: calc(1px * var(--ms-scale)) solid;
+  border-color: #7b7b7b #fff #fff #7b7b7b;
+  flex: none;
+}
+
+.ms__digit {
+  width: var(--ms-digit-w);
+  height: var(--ms-digit-h);
+  display: block;
+}
+
+/* -- Face button --------------------------------------------------- */
+
+.ms__face {
+  width: calc(var(--ms-face) + 6px * var(--ms-scale));
+  height: calc(var(--ms-face) + 6px * var(--ms-scale));
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--silver);
+  border: calc(2px * var(--ms-scale)) solid;
+  border-color: #fff #7b7b7b #7b7b7b #fff;
+  cursor: default;
+  flex: none;
+}
+
+.ms__face:active,
+.ms__face[data-pressed='true'] {
+  border-color: #7b7b7b #fff #fff #7b7b7b;
+  border-width: calc(2px * var(--ms-scale));
+}
+
+.ms__face:active img,
+.ms__face[data-pressed='true'] img {
+  transform: translate(calc(1px * var(--ms-scale)), calc(1px * var(--ms-scale)));
+}
+
+.ms__face img {
+  width: var(--ms-face);
+  height: var(--ms-face);
+}
+
+/* ------------------------------------------------------------------ *
+ * Board
+ * ------------------------------------------------------------------ */
+
+.ms__board {
+  display: grid;
+  grid-template-columns: repeat(var(--ms-cols), var(--ms-cell));
+  grid-auto-rows: var(--ms-cell);
+  width: max-content;
+  border: calc(3px * var(--ms-scale)) solid;
+  border-color: #7b7b7b #fff #fff #7b7b7b;
+  background: var(--silver);
+  /* The board eats every gesture: no scroll-to-refresh, no long-press
+     magnifier, no accidental text selection while sweeping. */
+  touch-action: none;
+}
+
+.ms__cell {
+  width: var(--ms-cell);
+  height: var(--ms-cell);
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: var(--silver);
+  font-family: var(--font-ui);
+  font-size: calc(11px * var(--ms-scale));
+  font-weight: 700;
+  line-height: var(--ms-cell);
+  text-align: center;
+  cursor: default;
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+
+/* Covered: the classic two-pixel raised bevel. */
+.ms__cell[data-state='hidden'] {
+  box-shadow:
+    inset var(--ms-bevel) var(--ms-bevel) 0 #fff,
+    inset calc(-1 * var(--ms-bevel)) calc(-1 * var(--ms-bevel)) 0 #7b7b7b;
+}
+
+/* Opened, and the pressed preview, share one flat look with a single
+   hairline along the top and left. */
+.ms__cell[data-state='open'],
+.ms__cell[data-state='press'] {
+  box-shadow:
+    inset calc(1px * var(--ms-scale)) 0 0 #7b7b7b,
+    inset 0 calc(1px * var(--ms-scale)) 0 #7b7b7b;
+}
+
+.ms__cell img {
+  width: var(--ms-cell);
+  height: var(--ms-cell);
+  display: block;
+  pointer-events: none;
+}
+
+/* Sprites always cover the full cell. Insetting them inside the bevel
+   would resample a 16px bitmap into 14px and shred the pixel grid. */
+
+/* -- The eight number colours, straight from winmine ---------------- */
+
+.ms__cell[data-n='1'] { color: #0000ff; }
+.ms__cell[data-n='2'] { color: #008200; }
+.ms__cell[data-n='3'] { color: #ff0000; }
+.ms__cell[data-n='4'] { color: #000084; }
+.ms__cell[data-n='5'] { color: #840000; }
+.ms__cell[data-n='6'] { color: #008284; }
+.ms__cell[data-n='7'] { color: #000000; }
+.ms__cell[data-n='8'] { color: #808080; }
+
+/* Keyboard players need to see where they are; the mouse never does. */
+.ms__board:focus-visible {
+  outline: 2px solid #0831d9;
+  outline-offset: 2px;
+}
+
+.ms__board:focus-visible .ms__cell[data-cursor='true']::after {
+  content: '';
+  position: absolute;
+  inset: calc(1px * var(--ms-scale));
+  border: calc(1px * var(--ms-scale)) dotted #000;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ *
+ * Best Times table
+ * ------------------------------------------------------------------ */
+
+.ms-best {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 4px 14px;
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+
+.ms-best__label {
+  white-space: nowrap;
+}
+
+.ms-best__time {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ms-best__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

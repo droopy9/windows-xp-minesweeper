@@ -1,0 +1,221 @@
+/* ------------------------------------------------------------------ *
+ * Explorer — toolbar, address bar, blue task pane, icon view
+ * ------------------------------------------------------------------ */
+
+.explorer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+
+/* -- Toolbar ------------------------------------------------------- */
+
+.explorer__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  background: linear-gradient(180deg, #fdfdfa 0%, #f1efe2 52%, #e7e4d4 100%);
+  border-bottom: 1px solid #d6d2c2;
+  flex: none;
+}
+
+.explorer__tool {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  font-size: var(--fs-ui);
+  cursor: default;
+  white-space: nowrap;
+}
+
+.explorer__tool:hover:not(:disabled) {
+  border-color: #b8cce4;
+  background: linear-gradient(180deg, #fdf6e4 0%, #ffe7a2 60%, #ffedbd 100%);
+}
+
+.explorer__tool:disabled {
+  color: #a4a49a;
+}
+
+.explorer__tool svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.explorer__tool-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 3px;
+  background: #d0ccbc;
+}
+
+/* -- Address bar --------------------------------------------------- */
+
+.explorer__address {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  background: linear-gradient(180deg, #f7f5ec 0%, #eceadc 100%);
+  border-bottom: 1px solid #d6d2c2;
+  font-size: var(--fs-ui);
+  flex: none;
+}
+
+.explorer__address-label {
+  color: #6d6a5c;
+  flex: none;
+}
+
+.explorer__address-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  background: #fff;
+  border: 1px solid;
+  border-color: #7f9db9 #d5dfe7 #d5dfe7 #7f9db9;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.explorer__address-field svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+/* -- Body ---------------------------------------------------------- */
+
+.explorer__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The blue task pane. Hidden when the window gets narrow. */
+.explorer__pane {
+  flex: none;
+  width: 222px;
+  padding: 13px 10px;
+  overflow-y: auto;
+  background: linear-gradient(180deg, #7ba7e8 0%, #6d8ce0 60%, #6178d8 100%);
+}
+
+.explorer__card {
+  margin-bottom: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.explorer__card-head {
+  padding: 4px 8px;
+  background: linear-gradient(180deg, #f0f5fd 0%, #cddef7 100%);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  color: #14559c;
+}
+
+.explorer__card-body {
+  padding: 6px 8px 8px;
+  background: linear-gradient(180deg, #f4f8fe 0%, #e6eefb 100%);
+}
+
+.explorer__link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  font-size: var(--fs-ui);
+  color: #1a3d8f;
+  text-align: left;
+  cursor: default;
+}
+
+.explorer__link:hover {
+  color: #d84a00;
+  text-decoration: underline;
+}
+
+.explorer__link svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+/* -- Icon view ----------------------------------------------------- */
+
+.explorer__files {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  overflow: auto;
+  background: #fff;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-auto-rows: min-content;
+  gap: 4px;
+  align-content: start;
+}
+
+.explorer__empty {
+  grid-column: 1 / -1;
+  padding: 24px 8px;
+  text-align: center;
+  color: #7a7a72;
+  font-size: var(--fs-ui);
+}
+
+.explorer__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px;
+  border: 1px dotted transparent;
+  background: none;
+  border-radius: 2px;
+  font-size: var(--fs-ui);
+  text-align: left;
+  cursor: default;
+  min-width: 0;
+}
+
+.explorer__item svg {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+
+.explorer__item span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.explorer__item:hover {
+  background: #e8f0fd;
+}
+
+.explorer__item[data-selected='true'] {
+  background: var(--luna-selection);
+  color: #fff;
+}
+
+@media (max-width: 520px) {
+  .explorer__pane {
+    display: none;
+  }
+}

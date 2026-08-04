@@ -1,0 +1,592 @@
+/* ------------------------------------------------------------------ *
+ * Desktop surface
+ * ------------------------------------------------------------------ */
+
+.desktop {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #4a8ec2;
+  background-image: var(--wallpaper);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* Everything above the wallpaper lives in this stacking context. */
+.desktop__surface {
+  position: absolute;
+  inset: 0 0 var(--taskbar-h) 0;
+}
+
+/* ------------------------------------------------------------------ *
+ * Desktop icons
+ * ------------------------------------------------------------------ */
+
+.icon-grid {
+  position: absolute;
+  inset: 0;
+  padding: 6px 4px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(auto-fill, 98px);
+  grid-auto-columns: 102px;
+  justify-content: start;
+  align-content: start;
+  gap: 2px;
+}
+
+.desk-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 102px;
+  padding: 6px 3px 3px;
+  border: 1px dotted transparent;
+  background: transparent;
+  cursor: default;
+  text-align: center;
+}
+
+.desk-icon__img {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  filter: drop-shadow(1px 1px 1px rgb(0 0 0 / 0.5));
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+
+.desk-icon__label {
+  font-size: var(--fs-icon);
+  line-height: 1.25;
+  color: #fff;
+  /* XP draws desktop labels with a soft dark halo, not a hard shadow. */
+  text-shadow:
+    0 0 3px rgb(0 0 0 / 0.9),
+    1px 1px 2px rgb(0 0 0 / 0.85);
+  padding: 1px 2px;
+  border-radius: 2px;
+  max-width: 98px;
+  overflow-wrap: break-word;
+}
+
+.desk-icon[data-selected='true'] .desk-icon__img {
+  /* The classic 50% blue wash over a selected icon. */
+  filter: drop-shadow(1px 1px 1px rgb(0 0 0 / 0.5))
+    drop-shadow(0 0 0 var(--luna-selection));
+  background: rgb(49 106 197 / 0.55);
+}
+
+.desk-icon[data-selected='true'] .desk-icon__label {
+  background: var(--luna-selection);
+  text-shadow: none;
+}
+
+.desk-icon:focus-visible {
+  border-color: #fff;
+  outline: none;
+}
+
+/* ------------------------------------------------------------------ *
+ * Taskbar
+ * ------------------------------------------------------------------ */
+
+.taskbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8000;
+  height: var(--taskbar-h);
+  display: flex;
+  align-items: stretch;
+  background: linear-gradient(
+    180deg,
+    #1f4fc4 0%,
+    #3f8cf3 4%,
+    #245edb 12%,
+    #2461db 88%,
+    #1941a5 94%,
+    #2153c7 97%,
+    #4a80e0 100%
+  );
+  box-shadow: 0 -1px 0 #0a2d90 inset;
+  border-top: 1px solid #0f3fb8;
+}
+
+/* -- Start button -------------------------------------------------- */
+
+.start-button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 28px 3px 11px;
+  border: none;
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(
+    180deg,
+    #55a83c 0%,
+    #63b34a 8%,
+    #46972f 40%,
+    #3d8f27 50%,
+    #368621 70%,
+    #2f7a1c 88%,
+    #3d8b28 100%
+  );
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 19px;
+  font-style: italic;
+  font-weight: 700;
+  text-shadow: 1px 1px 2px rgb(0 0 0 / 0.6);
+  cursor: default;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset -2px 0 4px rgb(0 0 0 / 0.18);
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+
+.start-button:hover {
+  filter: brightness(1.12);
+}
+
+.start-button[aria-expanded='true'] {
+  background: linear-gradient(
+    180deg,
+    #2f7a1c 0%,
+    #368621 20%,
+    #3d8f27 50%,
+    #46972f 70%,
+    #55a83c 100%
+  );
+  box-shadow: inset 2px 2px 6px rgb(0 0 0 / 0.35);
+}
+
+.start-button__flag {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+/* -- Quick launch -------------------------------------------------- */
+
+.quicklaunch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-left: 1px solid #4f8bea;
+  box-shadow: -1px 0 0 #1c48b0;
+  margin-left: 2px;
+}
+
+.quicklaunch__btn {
+  width: 29px;
+  height: 29px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  border-radius: 2px;
+  cursor: default;
+}
+
+.quicklaunch__btn:hover {
+  background: rgb(255 255 255 / 0.22);
+}
+
+.quicklaunch__btn svg,
+.quicklaunch__btn img {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+/* -- Window buttons ------------------------------------------------ */
+
+.tasklist {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  overflow: hidden;
+}
+
+.task-btn {
+  flex: 0 1 210px;
+  min-width: 52px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #3c81f3 0%, #2e6fe0 8%, #1d55c8 90%, #2a63d6 100%);
+  box-shadow:
+    inset 1px 1px 0 rgb(255 255 255 / 0.22),
+    inset -1px -1px 0 rgb(0 0 0 / 0.18);
+  color: #fff;
+  font-size: var(--fs-ui);
+  text-align: left;
+  cursor: default;
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+
+.task-btn:hover {
+  filter: brightness(1.15);
+}
+
+.task-btn[data-active='true'] {
+  background: linear-gradient(180deg, #1d51bd 0%, #2360cf 12%, #2f6fdd 88%, #3f7fe8 100%);
+  box-shadow: inset 2px 2px 4px rgb(0 0 0 / 0.35);
+  font-weight: 700;
+}
+
+.task-btn__icon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.task-btn__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 1px 1px 1px rgb(0 0 0 / 0.35);
+}
+
+/* -- System tray --------------------------------------------------- */
+
+.tray {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 10px 0 12px;
+  background: linear-gradient(
+    180deg,
+    #0f8ce8 0%,
+    #12a6f2 8%,
+    #0f92e6 40%,
+    #0d84dc 88%,
+    #1a9ae8 100%
+  );
+  box-shadow: inset 1px 0 0 #1a5fd0;
+  border-left: 1px solid #1857c4;
+  color: #fff;
+  font-size: var(--fs-ui);
+}
+
+.tray__icon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+  opacity: 0.95;
+}
+
+/* -- Tray volume flyout --------------------------------------------- */
+
+.tray__volume {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.tray__volume-btn {
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  cursor: default;
+}
+
+.tray__volume-btn:hover,
+.tray__volume-btn[aria-expanded='true'] {
+  background: rgb(255 255 255 / 0.24);
+}
+
+.volume-flyout {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: -8px;
+  z-index: 9000;
+  width: 78px;
+  padding: 9px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  background: var(--surface-luna);
+  border: 1px solid #7f9db9;
+  box-shadow: 2px 2px 8px rgb(0 0 0 / 0.35);
+  color: #000;
+  animation: menu-in var(--dur-fast) var(--ease-out);
+}
+
+.volume-flyout__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.volume-flyout__slider {
+  height: 108px;
+  accent-color: #316ac5;
+}
+
+.volume-flyout__mute {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: default;
+}
+
+.tray__clock {
+  font-size: var(--fs-ui);
+  text-shadow: 1px 1px 1px rgb(0 0 0 / 0.35);
+  letter-spacing: 0.2px;
+  min-width: 74px;
+  text-align: center;
+  cursor: default;
+}
+
+/* ------------------------------------------------------------------ *
+ * Recycle Bin — pinned to the lower right, where it always was.
+ * ------------------------------------------------------------------ */
+
+.desk-icon--corner {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 2;
+}
+
+/* ------------------------------------------------------------------ *
+ * Start menu
+ * ------------------------------------------------------------------ */
+
+.startmenu {
+  position: absolute;
+  left: 0;
+  bottom: var(--taskbar-h);
+  z-index: 8500;
+  width: 472px;
+  max-width: 96vw;
+  border: 1px solid #0831d9;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
+  box-shadow: 3px -3px 14px rgb(0 0 0 / 0.4);
+  transform-origin: bottom left;
+  animation: startmenu-in var(--dur-base) var(--ease-out);
+}
+
+@keyframes startmenu-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scaleY(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+.startmenu__header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 66px;
+  padding: 0 13px;
+  background: linear-gradient(180deg, #1868d4 0%, #1c72dd 40%, #0f5bc4 100%);
+  border-bottom: 2px solid #eb8f2b;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  text-shadow: 1px 1px 2px rgb(0 0 0 / 0.5);
+}
+
+.startmenu__avatar {
+  width: 50px;
+  height: 50px;
+  border-radius: 4px;
+  border: 2px solid #d9e5f5;
+  background: linear-gradient(160deg, #a6c8ef, #5d8fd0);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.startmenu__cols {
+  display: grid;
+  grid-template-columns: 1fr 206px;
+  background: #fff;
+}
+
+.startmenu__col--left {
+  padding: 6px;
+  background: #fff;
+}
+
+.startmenu__col--right {
+  padding: 6px;
+  background: #d3e5fa;
+  border-left: 1px solid #a8c4e8;
+}
+
+.startmenu__item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 6px 9px;
+  border: none;
+  background: transparent;
+  border-radius: 2px;
+  font-size: var(--fs-ui);
+  text-align: left;
+  cursor: default;
+  color: #000;
+}
+
+.startmenu__item:hover {
+  background: var(--luna-selection);
+  color: #fff;
+}
+
+.startmenu__item--bold {
+  font-weight: 700;
+}
+
+.startmenu__item svg,
+.startmenu__item img {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+.startmenu__col--right .startmenu__item svg,
+.startmenu__col--right .startmenu__item img {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.startmenu__sub {
+  font-size: 12px;
+  opacity: 0.7;
+  display: block;
+}
+
+.startmenu__item:hover .startmenu__sub {
+  opacity: 0.9;
+}
+
+.startmenu__sep {
+  height: 1px;
+  margin: 5px 8px;
+  background: linear-gradient(90deg, #c8c8c8, #ffffff);
+}
+
+.startmenu__col--right .startmenu__sep {
+  background: linear-gradient(90deg, #9fbfe4, #eaf3fd);
+}
+
+.startmenu__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 5px 10px;
+  background: linear-gradient(180deg, #1868d4 0%, #1c72dd 40%, #0f5bc4 100%);
+}
+
+.startmenu__footer-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #fff;
+  font-size: var(--fs-ui);
+  text-shadow: 1px 1px 1px rgb(0 0 0 / 0.4);
+  cursor: default;
+}
+
+.startmenu__footer-btn:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+.startmenu__footer-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Small screens — the desktop metaphor still holds, but windows want
+ * nearly the whole viewport and icons need a bigger touch target.
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 640px) {
+  :root {
+    --taskbar-h: 34px;
+  }
+
+  .icon-grid {
+    grid-auto-columns: 74px;
+    grid-template-rows: repeat(auto-fill, 82px);
+  }
+
+  .desk-icon {
+    width: 74px;
+    padding-block: 8px 4px;
+  }
+
+  .start-button {
+    padding-right: 14px;
+    font-size: 14px;
+  }
+
+  .tasklist {
+    gap: 2px;
+  }
+
+  .task-btn {
+    flex-basis: 44px;
+    padding: 0 4px;
+  }
+
+  /* Below this width a label plus an icon just truncates to nothing. */
+  .task-btn__label {
+    display: none;
+  }
+
+  .quicklaunch {
+    display: none;
+  }
+
+  .tray {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .tray__icon {
+    display: none;
+  }
+
+  .tray__clock {
+    min-width: 0;
+  }
+}

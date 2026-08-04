@@ -1,0 +1,521 @@
+/* ------------------------------------------------------------------ *
+ * Prize leaderboard — an arcade high-score table.
+ *
+ * Black field, cyan heading, yellow column labels, and a per-rank colour
+ * cycle running white → red → orange → yellow → green → cyan → blue.
+ * Three-letter initials, because that is what a cabinet gives you.
+ * Scanlines and a vignette sell the CRT.
+ * ------------------------------------------------------------------ */
+
+/* Press Start 2P, self-hosted. SIL Open Font License 1.1 — the licence
+   ships alongside it at public/fonts/OFL.txt. */
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('/fonts/press-start-2p.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+.arc {
+  --arc-font: 'Press Start 2P', 'Courier New', ui-monospace, monospace;
+  --arc-cyan: #3df5ff;
+  --arc-yellow: #ffe14d;
+  --arc-white: #ffffff;
+  --arc-dim: #9fb0d8;
+  --arc-pink: #ff5ec7;
+  --arc-violet: #7b5cff;
+  --arc-rule: #3a2f8f;
+
+  position: absolute;
+  top: 18px;
+  right: 20px;
+  z-index: 700;
+  width: 362px;
+  max-width: calc(100vw - 32px);
+  /* Stops short of the bottom so it never covers the Recycle Bin. */
+  max-height: calc(100% - 130px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 85% at 50% 0%, #241a7a 0%, #150f52 38%, #0a0733 68%, #06041f 100%);
+  border: 3px solid #2f2596;
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 1px #6f5bff,
+    0 0 26px rgb(111 91 255 / 0.4),
+    inset 0 0 40px rgb(90 70 220 / 0.18),
+    0 12px 34px rgb(0 0 0 / 0.55);
+  font-family: var(--arc-font);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: 0;
+  color: var(--arc-white);
+  text-transform: uppercase;
+  animation: arc-in var(--dur-base) var(--ease-out);
+}
+
+@keyframes arc-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Scanlines and the corner falloff of a curved tube. */
+.arc::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgb(0 0 0 / 0.16) 0 1px,
+      rgb(0 0 0 / 0) 1px 3px
+    ),
+    radial-gradient(130% 130% at 50% 45%, rgb(0 0 0 / 0) 62%, rgb(0 0 0 / 0.4) 100%);
+}
+
+.arc p {
+  margin: 0;
+}
+
+.arc__close {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 4;
+  width: 20px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #5c4fd0;
+  background: rgb(10 7 51 / 0.9);
+  color: var(--arc-dim);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: default;
+}
+
+.arc__close:hover {
+  color: var(--arc-white);
+  border-color: var(--arc-white);
+}
+
+/* -- Heading -------------------------------------------------------- */
+
+.arc__head {
+  flex: none;
+  padding: 14px 12px 10px;
+  text-align: center;
+}
+
+/* The cabinet marquee stripe under the title. */
+.arc__head::after {
+  content: '';
+  display: block;
+  height: 3px;
+  margin: 11px 2px 0;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    #ff5ec7 0%,
+    #ff9c20 22%,
+    #ffe14d 42%,
+    #4dff88 62%,
+    #3df5ff 80%,
+    #7b5cff 100%
+  );
+  box-shadow: 0 0 10px rgb(123 92 255 / 0.55);
+}
+
+.arc__title {
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: var(--arc-cyan);
+  text-shadow:
+    0 0 6px rgb(61 245 255 / 0.9),
+    0 0 18px rgb(61 245 255 / 0.5);
+}
+
+.arc__payout {
+  margin-top: 10px;
+  font-size: 9px;
+  letter-spacing: 0;
+  color: var(--arc-dim);
+}
+
+.arc__payout b {
+  color: var(--arc-yellow);
+  font-size: 13px;
+  letter-spacing: 0;
+  text-shadow:
+    0 0 6px rgb(255 225 77 / 0.9),
+    0 0 16px rgb(255 225 77 / 0.45);
+}
+
+.arc__payout[data-soon='true'] b {
+  color: #ff4444;
+  text-shadow: 0 0 8px rgb(255 68 68 / 0.5);
+  animation: arc-blink 0.7s steps(2, end) infinite;
+}
+
+@keyframes arc-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* -- Mode select ---------------------------------------------------- */
+
+.arc__modes {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 10px 10px;
+}
+
+.arc__mode {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  background: none;
+  font-family: inherit;
+  font-size: 8px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--arc-dim);
+  cursor: default;
+}
+
+.arc__mode:hover {
+  color: var(--arc-white);
+}
+
+.arc__mode[data-active='true'] {
+  border-color: var(--arc-cyan);
+  color: var(--arc-cyan);
+  background: rgb(61 245 255 / 0.12);
+  text-shadow: 0 0 8px rgb(61 245 255 / 0.8);
+  box-shadow: 0 0 12px rgb(61 245 255 / 0.28);
+}
+
+/* -- Table ---------------------------------------------------------- */
+
+.arc__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 14px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #333 #000;
+}
+
+.arc__grid {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 12px;
+  align-items: baseline;
+}
+
+.arc__label {
+  font-size: 9px;
+  letter-spacing: 0;
+  color: var(--arc-yellow);
+  text-shadow: 0 0 8px rgb(255 225 77 / 0.55);
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--arc-rule);
+  margin-bottom: 4px;
+}
+
+.arc__label--mid {
+  text-align: right;
+}
+
+.arc__label--end {
+  text-align: right;
+}
+
+.arc__rank,
+.arc__score,
+.arc__name {
+  font-size: 11px;
+  line-height: 1.75;
+  /* currentColor picks up the per-rank colour, so every row glows in
+     its own hue rather than a single flat white. */
+  text-shadow: 0 0 7px currentColor;
+}
+
+.arc__score,
+.arc__name {
+  text-align: right;
+}
+
+/* The player's own row gets a marker rather than a different colour, so
+   the rank cycle stays intact. */
+.arc__you {
+  position: relative;
+}
+
+.arc__you::before {
+  content: '▸';
+  position: absolute;
+  left: -12px;
+  color: var(--arc-white);
+  animation: arc-blink 1s steps(2, end) infinite;
+}
+
+.arc__empty {
+  grid-column: 1 / -1;
+  padding: 12px 0 4px;
+  text-align: center;
+  font-size: 9px;
+  line-height: 2;
+  letter-spacing: 0;
+  color: var(--arc-cyan);
+  text-shadow: 0 0 8px rgb(61 245 255 / 0.45);
+}
+
+/* An integer multiple of the 16px bitmap, or the pixels stripe — and big
+   enough that the scanline overlay reads as texture across it rather
+   than slicing the sprite apart. */
+.arc__mine {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 14px auto 4px;
+  filter: drop-shadow(0 0 10px rgb(255 225 77 / 0.55));
+  image-rendering: pixelated;
+}
+
+/* -- Sections ------------------------------------------------------- */
+
+.arc__section {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--arc-rule);
+}
+
+.arc__section-title {
+  font-size: 9px;
+  letter-spacing: 0;
+  color: var(--arc-yellow);
+  text-shadow: 0 0 8px rgb(255 225 77 / 0.5);
+  margin-bottom: 8px;
+}
+
+/* -- Wallet --------------------------------------------------------- */
+
+.arc__field {
+  display: flex;
+  gap: 5px;
+}
+
+.arc__input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  background: rgb(6 4 31 / 0.85);
+  border: 1px solid #4b6fd8;
+  color: var(--arc-cyan);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.arc__input::placeholder {
+  color: #3f5a5a;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+}
+
+.arc__input:focus {
+  outline: none;
+  border-color: var(--arc-cyan);
+  box-shadow: 0 0 8px rgb(0 230 230 / 0.35);
+}
+
+.arc__btn {
+  flex: none;
+  padding: 5px 10px;
+  background: rgb(255 225 77 / 0.1);
+  border: 1px solid var(--arc-yellow);
+  color: var(--arc-yellow);
+  text-shadow: 0 0 6px rgb(255 225 77 / 0.5);
+  font-family: inherit;
+  font-size: 8px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  cursor: default;
+}
+
+.arc__btn:hover:not(:disabled) {
+  background: var(--arc-yellow);
+  color: #000;
+}
+
+.arc__btn:disabled {
+  border-color: #3a3a20;
+  color: #3a3a20;
+}
+
+.arc__locked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: none;
+  color: #4dff88;
+  text-shadow: 0 0 8px rgb(77 255 136 / 0.5);
+}
+
+.arc__link {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 8px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--arc-yellow);
+  text-decoration: underline;
+  cursor: default;
+}
+
+.arc__msg {
+  margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  text-transform: none;
+  color: #ff5555;
+}
+
+/* -- Winners -------------------------------------------------------- */
+
+.arc__win {
+  display: grid;
+  grid-template-columns: 3.4em 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 9px;
+  line-height: 1.9;
+  padding: 1px 0;
+}
+
+.arc__win-mode {
+  color: var(--arc-pink);
+  text-shadow: 0 0 7px rgb(255 94 199 / 0.5);
+}
+
+.arc__win-name {
+  color: var(--arc-white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arc__badge {
+  font-size: 7px;
+  letter-spacing: 0;
+  padding: 2px 4px;
+  border: 1px solid currentColor;
+}
+
+.arc__badge--sent {
+  color: #4dff88;
+}
+.arc__badge--pending {
+  color: var(--arc-yellow);
+}
+.arc__badge--failed {
+  color: #ff5555;
+}
+.arc__badge--unclaimed {
+  color: var(--arc-dim);
+}
+
+/* -- Help + credit line --------------------------------------------- */
+
+.arc__help {
+  margin-top: 8px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.55;
+  text-transform: none;
+  color: #ccd8f0;
+}
+
+.arc__help b {
+  color: var(--arc-yellow);
+  font-weight: 700;
+}
+
+.arc__credit {
+  flex: none;
+  padding: 9px 14px 11px;
+  border-top: 1px solid var(--arc-rule);
+  background: linear-gradient(180deg, rgb(123 92 255 / 0.14), rgb(123 92 255 / 0.04));
+  font-size: 9px;
+  letter-spacing: 0;
+  color: var(--arc-white);
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.arc__credit span:last-child {
+  color: var(--arc-dim);
+}
+
+/* ------------------------------------------------------------------ *
+ * Score toast
+ * ------------------------------------------------------------------ */
+
+.score-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--taskbar-h) + 18px);
+  z-index: 8600;
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border-radius: 4px;
+  background: rgb(20 30 48 / 0.92);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+  animation: arc-in var(--dur-base) var(--ease-out);
+  pointer-events: none;
+  max-width: min(460px, 90vw);
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .arc {
+    top: auto;
+    bottom: calc(var(--taskbar-h) + 10px);
+    right: 12px;
+    width: 300px;
+    max-height: 58%;
+  }
+}

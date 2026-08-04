@@ -1,0 +1,234 @@
+# Windows XP — browser edition
+
+A single web page that *is* a Windows XP desktop. Open the URL and you get Bliss, desktop
+icons, a Start menu and a taskbar. Everything else happens in draggable windows inside that
+page — Minesweeper, Paint, Winamp, a live pump.fun browser, and an ICQ chat shared with
+everyone else who has the page open.
+
+```bash
+bun install
+bun run dev          # web on :5173, API + chat on :8787
+```
+
+`bun run dev` starts two processes: Vite for the page, and `server/index.mjs` for the
+back end. Vite proxies `/api` and `/ws` to it, so you only ever open the Vite URL.
+
+```bash
+bun run build && bun run start   # one process, one origin, on :8787
+bun run typecheck
+bun run music                    # re-render the Winamp tracks
+```
+
+Deep link straight to an app with `?app=minesweeper` (`?app=browser`, `?app=icq`,
+`?app=explorer&arg=myPictures`, …). The desktop is still underneath it.
+
+## What's installed
+
+**Minesweeper** — Beginner 9×9/10, Intermediate 16×16/40, Expert 30×16/99 and Custom.
+First click is never a mine. Right-click flags, right-click again for `?`. Both mouse
+buttons — or the middle button — chord a satisfied number. Losing reveals the field and
+crosses out the flags you got wrong; winning offers the Best Times table, which persists.
+
+**Paint** — a real canvas. Pencil, brush, eraser, airbrush, flood fill, colour picker, line,
+rectangle, filled rectangle, ellipse; four brush sizes; the classic 28-colour palette; undo,
+flip, invert, and Save As PNG. Left button paints foreground, right button background.
+
+**Winamp** — plays four chiptune tracks with a working transport, seek, volume, shuffle and
+repeat. The green bars are a real FFT of the audio via a WebAudio `AnalyserNode`, not an
+animation.
+
+**Internet Explorer** — a live pump.fun browser: newly created, recently active and top
+market cap, with search over name, ticker, mint and description, and a detail page per coin.
+Type any other address and you get the authentic *"The page cannot be displayed"* — pump.fun
+is the only site this browser knows.
+
+**ICQ** — a shared lobby. Everyone with the page open is in the same room; the server owns
+nicknames, presence and the last 60 messages. Nothing is stored on disk.
+
+**Explorer, Notepad, Picture and Fax Viewer** — folders that open into folders with a back
+stack and the blue XP task pane; a real editable Notepad; and a picture viewer for the memes
+in My Pictures.
+
+## The $WINDOWS prize leaderboard
+
+An arcade high-score table is pinned to the right of the desktop from the moment the page
+loads — black field, cyan heading, the classic per-rank colour cycle, three-letter initials
+(full nickname on hover) and a CREDIT line. It shows a ten-minute countdown, a board per mode,
+and a field to enter a Solana address. Finish a game
+and your time posts automatically; when the clock hits zero the fastest run in each mode wins
+that mode's prize and a new round starts.
+
+Scores, players, wallets, rounds and prize records live in SQLite (`node:sqlite`, no native
+build) at `server/data/desktop.db`, so standings survive a restart and are shared across every
+visitor.
+
+### Turning payouts on
+
+**Payouts are off by default and nothing is transferred.** Prizes are still recorded and shown
+on the note, marked `pending` (has a wallet) or `no wallet`.
+
+A keypair on its own is not enough. To pay a prize the treasury needs, in order:
+
+1. **The $WINDOWS token to exist** — an SPL mint you created, with a decimal count.
+2. **A treasury keypair** — `bun run treasury new` generates one and prints the secret once.
+   It writes nothing to disk; put it in `.env`, which is git-ignored.
+3. **Tokens in the treasury's associated account** for that mint.
+4. **SOL in the treasury.** Not just for fees. The first time any given winner is paid, the
+   server creates a token account for them and pays about **0.002 SOL of rent** to do it.
+   Run out of SOL and payouts fail even with plenty of tokens.
+5. **A real RPC endpoint.** The public mainnet RPC is rate-limited hard; use Helius,
+   QuickNode, Alchemy or similar.
+
+`bun run treasury check` verifies every one of those against the live chain and reports how
+many rounds the current balances can fund.
+
+Then set:
+
+```bash
+SOLANA_RPC_URL=https://...        # an RPC endpoint
+WINDOWS_TOKEN_MINT=<mint address> # the $WINDOWS SPL mint
+TREASURY_SECRET_KEY=<base58 or JSON array>
+PRIZE_BEGINNER=100                # amounts default to 0
+PRIZE_INTERMEDIATE=250
+PRIZE_EXPERT=1000
+ROUND_MS=600000                   # optional, 10 min by default
+```
+
+The server logs on boot whether payouts are enabled and what is missing. The key is read from
+the environment and held in memory only — nothing here generates, stores or transmits a key,
+and the address field asks for a **public address only**, never a seed phrase.
+
+### Two things to know before funding a treasury
+
+1. **Times are self-reported.** The browser that played the game tells the server what it
+   scored. `server/leaderboard.mjs` rejects the physically impossible (per-mode floors) and
+   rate-limits submissions, but a determined player can still post a fabricated time.
+   Verifying properly would mean running the game itself on the server. **Do not attach a
+   funded treasury to this without adding server-side validation** — the standings are built
+   to be social, not adversarial. (This is deliberately not said on the note itself; it is a
+   note for whoever runs the site, not for players.)
+2. **A winner with no wallet cannot be paid.** Those prizes are recorded as `unclaimed`
+   rather than sitting in a queue pretending a transfer is coming.
+
+## Deploying
+
+You do **not** need Supabase, Postgres or any external service — but the host matters.
+
+The app needs two things a static host cannot give it: **a long-lived WebSocket** and **a
+writable disk** for `server/data/desktop.db`. That rules out Vercel/Netlify-style serverless
+functions and any platform that resets the filesystem between deploys.
+
+- **A single small VM or container with a persistent volume is all it takes** — Fly.io with a
+  volume, Railway, Render with a disk, or any $5 VPS. `bun run build && bun run start` serves
+  the page, the pump.fun proxy and the socket from one process on one port. SQLite is a
+  genuinely good fit at this scale.
+- **You would need a hosted database** (Supabase, Neon, …) only if you run **more than one
+  instance**. Two processes cannot share a SQLite file or an in-memory chat roster, so
+  you would also need a shared pub/sub for the socket. That is a real rewrite, and not worth
+  doing until traffic actually demands it.
+
+Back up `server/data/desktop.db` if the standings matter to you.
+
+## Why there is a server
+
+Two things the browser cannot do alone, so `server/index.mjs` does them:
+
+1. **pump.fun.** The site sets `frame-ancestors 'self'`, so it cannot be iframed, and its
+   API returns **403 to any request carrying a browser `Origin`**. Live data needs a
+   server-side hop. The proxy also pages the feed and filters it, because the upstream
+   ignores its own `searchTerm` parameter.
+
+   Coin art comes from whatever host the creator used and is routinely multi-megabyte
+   artwork for a 74px box, so `/api/pump/img` caches and shrinks it to a 168px WebP. That
+   endpoint only serves URLs that have actually appeared in a feed response, so it cannot be
+   driven as an open proxy.
+
+2. **Chat, the leaderboard and the live coin feed.** A single WebSocket at `/ws` carries all
+   three: nickname collision handling, presence, chat history, score submission, wallet
+   lock-in, live standings, and new pump.fun mints. One socket per page, shared by every app —
+   two would make each visitor appear twice in the roster.
+
+### The live pump.fun feed
+
+`server/pumplive.mjs` holds a socket open to `wss://pumpportal.fun/api/data` and forwards new
+mints to every open browser as they land, so "Newly created" fills in real time instead of
+waiting for the 30-second poll. Cards that arrived over the socket are outlined in green and
+tagged `NEW`; the lamp beside the pump.fun wordmark shows whether the socket is up.
+
+Three things that needed handling:
+
+- **The relay repeats itself** — the same mint arrives several times. Everything is keyed by
+  mint, server-side and client-side.
+- **Market caps come in SOL, not USD.** Rather than take on a price feed, the rate is derived
+  from the REST payload, which carries both numbers for the same coin.
+- **Artwork lives behind the token's metadata URI.** That is fetched lazily with a concurrency
+  cap and cached, never on the hot path of a socket message; the coin is pushed a second time
+  once its image resolves.
+
+Set `PUMP_WS_URL` to point at a different relay. If the socket is down the board silently
+falls back to polling.
+
+In production the same process also serves `dist/`, so page, proxy and socket share one
+origin. If you deploy, the host must support WebSockets — a purely static host will give you
+the desktop with a permanently "Disconnected" ICQ and an IE that cannot reach pump.fun.
+
+## Structure
+
+```
+server/
+├── index.mjs      HTTP + WebSocket: routing, chat relay, static serving
+├── images.mjs     coin thumbnail proxy — allow-list, resize, cache
+├── pumplive.mjs   live mint feed over a socket to pumpportal
+├── db.mjs         SQLite schema and queries
+├── leaderboard.mjs  rounds, score validation, settlement
+└── payouts.mjs    $WINDOWS SPL transfers (inert unless configured)
+tools/make-music.mjs   the chiptune renderer
+src/
+├── os/            store.ts (zustand window manager), net.ts (shared socket),
+│                  Window, Desktop, Taskbar, StartMenu, Menu, Dialog,
+│                  ContextMenu, Leaderboard
+├── apps/
+│   ├── minesweeper/  engine.ts (pure rules) · sprites.ts (pixel art)
+│   ├── manifest.ts   app metadata: default geometry, resizability
+│   ├── filesystem.ts the folder tree, documents and pictures
+│   └── Paint · Winamp · Browser · Icq · Explorer · Notepad · Viewer
+├── art/icons.tsx  the Luna icon set, as SVG
+└── styles/        theme (tokens + bevels), window, desktop, shutdown
+```
+
+`src/apps/minesweeper/engine.ts` has no imports and no DOM access — the rules are a pure
+function of board state, which is what makes them testable and keeps the React layer thin.
+
+## On the artwork and the audio
+
+Nothing here is copied from Windows.
+
+- **Icons** are hand-authored SVG on a 32px grid, drawn to Luna's conventions.
+- **Game sprites** — mine, flag, question mark, the four smileys, the seven-segment counter
+  digits — are painted pixel by pixel onto a canvas at native size and handed to CSS as data
+  URLs. Scaling is integer-only with `image-rendering: pixelated`.
+- **The wallpaper and the memes in My Pictures** are generated, not the originals.
+- **The leaderboard typeface** is Press Start 2P, self-hosted at `public/fonts/` under the SIL
+  Open Font License 1.1 (licence bundled beside it). It is the one asset here not authored in
+  this repo.
+- **The music** is synthesised from scratch by `tools/make-music.mjs`: two pulse channels, a
+  triangle bass and a noise channel — the voice layout of a 4-channel tracker. Original and
+  unencumbered. Edit the note patterns and run `bun run music` to re-render.
+
+## Scale
+
+The shell is drawn about a third larger than real XP — `--fs-ui` is 14px rather than the
+native 8pt — because the original is unreadable on a modern display. Every metric derives
+from the tokens at the top of `src/styles/theme.css`; change those and the whole desktop
+follows. The Minesweeper board renders at exactly 2× when it fits, 1× when it doesn't, so it
+is always an integer multiple of the original bitmap.
+
+## Accessibility
+
+Authenticity stops where it would lock people out. The minefield is a focusable grid: arrow
+keys move, Enter opens (chording when the number is satisfied), `F` flags, `F2` restarts.
+Windows, menus and dialogs are keyboard reachable, dialogs trap Escape and Enter, and
+`prefers-reduced-motion` disables the animations. On touch devices a single tap opens icons,
+holding a square flags it, and the board doubles in size.
+
+Not affiliated with Microsoft, AOL, Nullsoft or pump.fun.

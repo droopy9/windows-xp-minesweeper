@@ -1,0 +1,446 @@
+/* ------------------------------------------------------------------ *
+ * pump.fun inside Internet Explorer
+ *
+ * The chrome is Luna; the page itself is dark, because that is what
+ * pump.fun looks like. The contrast between the two is the joke.
+ * ------------------------------------------------------------------ */
+
+.pump {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0d1117;
+  color: #e6edf3;
+  font-family: var(--font-ui);
+}
+
+/* -- Board header --------------------------------------------------- */
+
+.pump__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, #161b22 0%, #10151c 100%);
+  border-bottom: 1px solid #2a323d;
+  flex-wrap: wrap;
+}
+
+.pump__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  color: #57d97c;
+  margin-right: 4px;
+}
+
+.pump__brand span {
+  color: #e6edf3;
+}
+
+/* -- Live socket lamp ------------------------------------------------ */
+
+.pump__live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  padding: 2px 7px;
+  border: 1px solid #2f3742;
+  border-radius: 10px;
+  background: #10161d;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #6b7683;
+}
+
+.pump__live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4a5561;
+}
+
+.pump__live[data-on='true'] {
+  border-color: #2c9e4b;
+  color: #57d97c;
+}
+
+.pump__live[data-on='true'] i {
+  background: #57d97c;
+  box-shadow: 0 0 6px #57d97c;
+  animation: pump-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pump-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Cards that arrived over the socket rather than the poll. */
+.pump__card[data-live='true'] {
+  border-color: #2c9e4b;
+  animation: pump-arrive 1.4s var(--ease-out);
+}
+
+@keyframes pump-arrive {
+  from {
+    background: #14301e;
+    border-color: #57d97c;
+  }
+  to {
+    background: #151b23;
+    border-color: #2c9e4b;
+  }
+}
+
+.pump__live-tag {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #2c9e4b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.pump__tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.pump__tab {
+  padding: 6px 14px;
+  border: 1px solid #2f3742;
+  border-radius: 5px;
+  background: #1b222c;
+  color: #b9c4d0;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  cursor: default;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.pump__tab:hover {
+  background: #263041;
+  color: #fff;
+}
+
+.pump__tab[data-active='true'] {
+  background: #2c9e4b;
+  border-color: #45c96a;
+  color: #fff;
+}
+
+.pump__search {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pump__search input {
+  width: 220px;
+  max-width: 44vw;
+  padding: 7px 10px;
+  border: 1px solid #333c48;
+  border-radius: 5px;
+  background: #0b0f14;
+  color: #e6edf3;
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pump__search input:focus {
+  outline: none;
+  border-color: #45c96a;
+  box-shadow: 0 0 0 2px rgb(69 201 106 / 0.2);
+}
+
+.pump__search button {
+  padding: 7px 14px;
+  border: 1px solid #45c96a;
+  border-radius: 5px;
+  background: #2c9e4b;
+  color: #fff;
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  cursor: default;
+}
+
+.pump__search button:hover {
+  background: #35b757;
+}
+
+/* -- Coin grid ------------------------------------------------------ */
+
+.pump__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+}
+
+.pump__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 12px;
+}
+
+.pump__card {
+  display: flex;
+  gap: 11px;
+  padding: 11px;
+  border: 1px solid #232b36;
+  border-radius: 8px;
+  background: #151b23;
+  text-align: left;
+  cursor: default;
+  color: inherit;
+  font: inherit;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.pump__card:hover {
+  border-color: #45c96a;
+  background: #1a222c;
+}
+
+.pump__thumb {
+  width: 74px;
+  height: 74px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #222b36;
+  border: 1px solid #2d3742;
+}
+
+.pump__thumb--empty {
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: #4d5b6b;
+}
+
+.pump__card-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pump__name {
+  font-weight: 700;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pump__ticker {
+  color: #57d97c;
+  font-weight: 700;
+  font-size: var(--fs-ui);
+}
+
+.pump__desc {
+  font-size: 12.5px;
+  color: #8b98a5;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pump__meta {
+  margin-top: auto;
+  display: flex;
+  gap: 12px;
+  font-size: 12.5px;
+  color: #8b98a5;
+}
+
+.pump__mc {
+  color: #f0c040;
+  font-weight: 700;
+}
+
+/* -- Coin detail ---------------------------------------------------- */
+
+.pump__detail {
+  max-width: 780px;
+}
+
+.pump__back {
+  margin-bottom: 14px;
+  padding: 7px 14px;
+  border: 1px solid #333c48;
+  border-radius: 5px;
+  background: #1b222c;
+  color: #b9c4d0;
+  font-size: var(--fs-ui);
+  cursor: default;
+}
+
+.pump__back:hover {
+  background: #263041;
+  color: #fff;
+}
+
+.pump__detail-head {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.pump__detail-head img,
+.pump__detail-head .pump__thumb--empty {
+  width: 148px;
+  height: 148px;
+  border-radius: 10px;
+}
+
+.pump__detail h1 {
+  margin: 0 0 4px;
+  font-size: 26px;
+  line-height: 1.15;
+}
+
+.pump__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.pump__stat {
+  padding: 10px 12px;
+  border: 1px solid #232b36;
+  border-radius: 7px;
+  background: #151b23;
+}
+
+.pump__stat dt {
+  margin: 0 0 3px;
+  font-size: 12px;
+  color: #8b98a5;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.pump__stat dd {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.pump__mint {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: #8b98a5;
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pump__links {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.pump__links a {
+  padding: 7px 14px;
+  border: 1px solid #333c48;
+  border-radius: 5px;
+  background: #1b222c;
+  color: #9fd8ff;
+  font-size: var(--fs-ui);
+  text-decoration: none;
+}
+
+.pump__links a:hover {
+  background: #263041;
+  text-decoration: underline;
+}
+
+/* -- States --------------------------------------------------------- */
+
+.pump__state {
+  padding: 40px 20px;
+  text-align: center;
+  color: #8b98a5;
+  font-size: 15px;
+}
+
+.pump__spinner {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  margin-right: 10px;
+  vertical-align: -5px;
+  border: 3px solid #2b3644;
+  border-top-color: #57d97c;
+  border-radius: 50%;
+  animation: pump-spin 700ms linear infinite;
+}
+
+@keyframes pump-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * "The page cannot be displayed" — what you get for typing any other
+ * address into this browser.
+ * ------------------------------------------------------------------ */
+
+.ie-error {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 26px 32px;
+  background: #fff;
+  color: #000;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.ie-error h1 {
+  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ie-error hr {
+  border: 0;
+  border-top: 1px solid #b8b8b8;
+  margin: 14px 0;
+}
+
+.ie-error ul {
+  margin: 10px 0;
+  padding-left: 24px;
+}
+
+.ie-error li {
+  margin-bottom: 5px;
+}

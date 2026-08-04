@@ -1,0 +1,355 @@
+/* ------------------------------------------------------------------ *
+ * Luna window frame
+ * ------------------------------------------------------------------ */
+
+.window {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+  min-height: 60px;
+  background: var(--surface-luna);
+  border: 3px solid var(--luna-title-border);
+  border-top-width: 0;
+  border-radius: 8px 8px 0 0;
+  box-shadow: 2px 2px 12px rgb(0 0 0 / 0.4);
+  /* The frame is a paint/layout island: dragging a window must not
+     force the desktop behind it to re-rasterise. */
+  contain: layout paint style;
+}
+
+/* A content-sized frame (Minesweeper on Expert) must still fit the
+   screen; past that point its interior scrolls rather than the page. */
+.window:not(.window--maximized) {
+  max-width: calc(100vw - 6px);
+  max-height: calc(100vh - var(--taskbar-h) - 6px);
+}
+
+.window--opening {
+  animation: window-open var(--dur-base) var(--ease-out);
+}
+
+@keyframes window-open {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.window--inactive {
+  border-color: var(--luna-border-inactive);
+  box-shadow: 2px 2px 8px rgb(0 0 0 / 0.28);
+}
+
+.window--maximized {
+  border-radius: 0;
+  border-width: 0;
+  box-shadow: none;
+}
+
+.window--minimized {
+  display: none;
+}
+
+/* Window content is a flex column so apps can own their own scrolling. */
+.window__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------------ *
+ * Title bar
+ * ------------------------------------------------------------------ */
+
+.titlebar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--titlebar-h);
+  padding: 0 3px 0 5px;
+  border-radius: 6px 6px 0 0;
+  background: linear-gradient(
+    180deg,
+    #0058ee 0%,
+    #3593ff 4%,
+    #288eff 6%,
+    #127dff 8%,
+    #036ffc 10%,
+    #0262ee 14%,
+    #0057e5 20%,
+    #0054e3 56%,
+    #0055eb 74%,
+    #005bf5 78%,
+    #026afe 86%,
+    #0362ff 92%,
+    #0355e0 94%,
+    #054ac6 96%,
+    #0847ba 100%
+  );
+  /* Grabbing the bar drags the window; text selection would fight it. */
+  touch-action: none;
+  cursor: default;
+}
+
+.window--maximized .titlebar {
+  border-radius: 0;
+}
+
+.window--inactive .titlebar {
+  background: linear-gradient(
+    180deg,
+    #7697e7 0%,
+    #98b5ee 3%,
+    #8fb0ee 6%,
+    #82a8ee 8%,
+    #7ba4ec 14%,
+    #7ba0ec 17%,
+    #7f9ee5 25%,
+    #7f9ade 56%,
+    #7f9ade 81%,
+    #8098de 87%,
+    #8ea6e8 93%,
+    #a8bbf0 95%,
+    #8fa9e8 96%,
+    #7b96e0 100%
+  );
+}
+
+.titlebar__icon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-right: 5px;
+}
+
+.titlebar__text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: 0.2px;
+  text-shadow: 1px 1px 1px rgb(0 0 0 / 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.window--inactive .titlebar__text {
+  color: #dbe6f7;
+  text-shadow: 1px 1px 1px rgb(0 0 0 / 0.25);
+}
+
+.titlebar__buttons {
+  flex: none;
+  display: flex;
+  gap: 1px;
+  margin-left: 6px;
+}
+
+/* -- The three Luna caption buttons -------------------------------- */
+
+.caption-btn {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 1px solid #fff;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  cursor: default;
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 0.55),
+    inset 0 -3px 4px rgb(0 0 0 / 0.14);
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+
+.caption-btn:hover {
+  filter: brightness(1.16);
+}
+
+.caption-btn:active {
+  filter: brightness(0.86);
+  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.3);
+}
+
+.caption-btn--min,
+.caption-btn--max {
+  background: linear-gradient(180deg, #4084e8 0%, #2f6fd9 48%, #2059c4 52%, #4f8ce8 100%);
+  border-color: #a3c3ef;
+}
+
+.caption-btn--close {
+  background: linear-gradient(180deg, #e8836a 0%, #d75f3c 46%, #c73f1d 52%, #e4785a 100%);
+  border-color: #f0b3a2;
+}
+
+.window--inactive .caption-btn--min,
+.window--inactive .caption-btn--max {
+  background: linear-gradient(180deg, #98b5ee 0%, #8aa8e4 48%, #7d9adb 52%, #9db8ec 100%);
+  border-color: #cbdaf5;
+}
+
+.window--inactive .caption-btn--close {
+  background: linear-gradient(180deg, #e9a894 0%, #dd8a70 46%, #d17458 52%, #e8a08a 100%);
+  border-color: #f2cabd;
+}
+
+.caption-btn:disabled {
+  opacity: 0.55;
+  filter: none;
+}
+
+.caption-btn__glyph {
+  display: block;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: square;
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.35));
+}
+
+/* ------------------------------------------------------------------ *
+ * Resize handles
+ * ------------------------------------------------------------------ */
+
+.window__resize {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.window__resize--n {
+  top: -4px;
+  left: 8px;
+  right: 8px;
+  height: 7px;
+  cursor: ns-resize;
+}
+.window__resize--s {
+  bottom: -4px;
+  left: 8px;
+  right: 8px;
+  height: 7px;
+  cursor: ns-resize;
+}
+.window__resize--w {
+  left: -6px;
+  top: 8px;
+  bottom: 8px;
+  width: 8px;
+  cursor: ew-resize;
+}
+.window__resize--e {
+  right: -6px;
+  top: 8px;
+  bottom: 8px;
+  width: 8px;
+  cursor: ew-resize;
+}
+.window__resize--nw {
+  top: -4px;
+  left: -6px;
+  width: 14px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+.window__resize--ne {
+  top: -4px;
+  right: -6px;
+  width: 14px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+.window__resize--sw {
+  bottom: -4px;
+  left: -6px;
+  width: 14px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+.window__resize--se {
+  bottom: -4px;
+  right: -6px;
+  width: 14px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* While a drag is in flight the pointer owns the whole screen — this
+   stops the cursor flickering as it crosses other windows. */
+.dragging,
+.dragging * {
+  cursor: inherit !important;
+  user-select: none !important;
+}
+
+/* ------------------------------------------------------------------ *
+ * Modal dialogs (Best Times, Custom Field, About)
+ * ------------------------------------------------------------------ */
+
+.dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.dialog-layer__scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.18);
+}
+
+.dialog {
+  position: relative;
+  min-width: 300px;
+  max-width: min(92vw, 520px);
+  background: var(--surface-luna);
+  border: 3px solid var(--luna-title-border);
+  border-top-width: 0;
+  border-radius: 8px 8px 0 0;
+  box-shadow: 3px 3px 18px rgb(0 0 0 / 0.45);
+  animation: window-open var(--dur-base) var(--ease-out);
+}
+
+.dialog__content {
+  padding: 16px;
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+}
+
+.dialog__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 0 16px 16px;
+}
+
+.dialog__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dialog__row label {
+  width: 92px;
+  flex: none;
+}
+
+.dialog__row .xp-input {
+  width: 82px;
+}

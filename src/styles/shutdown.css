@@ -1,0 +1,91 @@
+/* ------------------------------------------------------------------ *
+ * Shutdown screen — the blue "it is now safe" moment, plus the way back.
+ * ------------------------------------------------------------------ */
+
+.shutdown {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: #fff;
+  background: radial-gradient(120% 90% at 50% 40%, #1e5fbf 0%, #0b3a86 55%, #062556 100%);
+  animation: shutdown-in 420ms var(--ease-out);
+}
+
+@keyframes shutdown-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.shutdown__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  max-width: 460px;
+}
+
+.shutdown__title {
+  margin: 0;
+  font-size: clamp(20px, 4vw, 30px);
+  font-weight: 400;
+  letter-spacing: 0.3px;
+  text-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+}
+
+.shutdown__sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #cfe0f8;
+}
+
+.shutdown__power {
+  display: grid;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #f0954a 0%, #e2701c 50%, #c85a0e 100%);
+  box-shadow:
+    inset 0 2px 3px rgb(255 255 255 / 0.5),
+    0 4px 14px rgb(0 0 0 / 0.45);
+  cursor: default;
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    filter var(--dur-base) var(--ease-out);
+}
+
+.shutdown__power:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+.shutdown__power:active {
+  transform: translateY(1px);
+  filter: brightness(0.92);
+}
+
+.shutdown__power svg {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+
+.shutdown__hint {
+  margin: 0;
+  font-size: 12px;
+  color: #a9c6ec;
+}

@@ -1,0 +1,346 @@
+/* ------------------------------------------------------------------ *
+ * Winamp — the 2.x chassis, drawn at 2x so it sits with the rest of the
+ * scaled-up desktop.
+ * ------------------------------------------------------------------ */
+
+.winamp {
+  --wa-w: 548px;
+  --wa-green: #00ee5a;
+  --wa-dim: #0a7a34;
+
+  width: var(--wa-w);
+  display: flex;
+  flex-direction: column;
+  background: #232323;
+  font-family: var(--font-mono);
+  color: var(--wa-green);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.winamp__chassis {
+  padding: 8px;
+  background: linear-gradient(180deg, #3d3d3d 0%, #2a2a2a 12%, #232323 100%);
+  border: 1px solid;
+  border-color: #555 #111 #111 #555;
+}
+
+/* -- Title strip ---------------------------------------------------- */
+
+.winamp__strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+  padding: 0 8px;
+  margin-bottom: 8px;
+  background: linear-gradient(180deg, #4a4a4a 0%, #2e2e2e 100%);
+  border: 1px solid;
+  border-color: #666 #101010 #101010 #666;
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: #b9c6bd;
+}
+
+.winamp__strip::before,
+.winamp__strip::after {
+  content: '';
+  flex: 1;
+  height: 7px;
+  background: repeating-linear-gradient(
+    180deg,
+    #5a5a5a 0 1px,
+    #2b2b2b 1px 2px
+  );
+}
+
+/* -- Display -------------------------------------------------------- */
+
+.winamp__display {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #0a0a0a;
+  border: 1px solid;
+  border-color: #101010 #4a4a4a #4a4a4a #101010;
+}
+
+.winamp__time {
+  flex: none;
+  width: 128px;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: 2px;
+  font-weight: 700;
+  text-shadow: 0 0 9px rgb(0 238 90 / 0.55);
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+
+.winamp__time small {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--wa-dim);
+  margin-top: 3px;
+}
+
+.winamp__right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.winamp__viz {
+  width: 100%;
+  height: 32px;
+  display: block;
+  background: #000;
+  border: 1px solid #1e2a20;
+}
+
+/* Scrolling track title, as on the real player. */
+.winamp__marquee {
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.winamp__marquee span {
+  display: inline-block;
+  padding-left: 100%;
+  animation: winamp-scroll 14s linear infinite;
+}
+
+.winamp__marquee[data-static='true'] span {
+  padding-left: 0;
+  animation: none;
+}
+
+@keyframes winamp-scroll {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.winamp__kbps {
+  display: flex;
+  gap: 12px;
+  font-size: 10px;
+  color: var(--wa-dim);
+  letter-spacing: 1px;
+}
+
+/* -- Sliders -------------------------------------------------------- */
+
+.winamp__sliders {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.winamp__slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  background: linear-gradient(180deg, #1a1a1a 0%, #2c2c2c 50%, #1a1a1a 100%);
+  border: 1px solid;
+  border-color: #101010 #4a4a4a #4a4a4a #101010;
+  cursor: default;
+}
+
+.winamp__slider--vol {
+  width: 160px;
+}
+
+.winamp__slider--seek {
+  flex: 1;
+  min-width: 0;
+}
+
+.winamp__slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 16px;
+  margin-top: -2px;
+  background: linear-gradient(180deg, #7a7a7a 0%, #4a4a4a 50%, #303030 100%);
+  border: 1px solid #0d0d0d;
+  box-shadow: inset 0 1px 0 #9a9a9a;
+}
+
+.winamp__slider::-moz-range-thumb {
+  width: 14px;
+  height: 16px;
+  border-radius: 0;
+  background: linear-gradient(180deg, #7a7a7a 0%, #4a4a4a 50%, #303030 100%);
+  border: 1px solid #0d0d0d;
+}
+
+.winamp__label {
+  font-size: 10px;
+  color: var(--wa-dim);
+  letter-spacing: 1px;
+  flex: none;
+}
+
+/* -- Transport ------------------------------------------------------ */
+
+.winamp__transport {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 9px;
+}
+
+.winamp__btn {
+  width: 34px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: linear-gradient(180deg, #4d4d4d 0%, #333 55%, #262626 100%);
+  border: 1px solid;
+  border-color: #6a6a6a #0f0f0f #0f0f0f #6a6a6a;
+  cursor: default;
+  color: #d7ddd8;
+}
+
+.winamp__btn:hover {
+  background: linear-gradient(180deg, #5c5c5c 0%, #3d3d3d 55%, #2e2e2e 100%);
+}
+
+.winamp__btn:active,
+.winamp__btn[data-on='true'] {
+  border-color: #0f0f0f #6a6a6a #6a6a6a #0f0f0f;
+  background: linear-gradient(180deg, #262626 0%, #333 55%, #3d3d3d 100%);
+  color: var(--wa-green);
+}
+
+.winamp__btn svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+.winamp__toggles {
+  margin-left: auto;
+  display: flex;
+  gap: 5px;
+}
+
+.winamp__toggle {
+  height: 26px;
+  padding: 0 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  background: linear-gradient(180deg, #4d4d4d 0%, #333 55%, #262626 100%);
+  border: 1px solid;
+  border-color: #6a6a6a #0f0f0f #0f0f0f #6a6a6a;
+  color: #8d968f;
+  cursor: default;
+}
+
+.winamp__toggle[data-on='true'] {
+  border-color: #0f0f0f #6a6a6a #6a6a6a #0f0f0f;
+  color: var(--wa-green);
+  text-shadow: 0 0 6px rgb(0 238 90 / 0.6);
+}
+
+/* -- Playlist ------------------------------------------------------- */
+
+.winamp__playlist {
+  border: 1px solid;
+  border-color: #555 #111 #111 #555;
+  border-top: none;
+  background: #0a0a0a;
+}
+
+.winamp__pl-head {
+  padding: 4px 10px;
+  background: linear-gradient(180deg, #4a4a4a 0%, #2e2e2e 100%);
+  border-bottom: 1px solid #101010;
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: #b9c6bd;
+}
+
+.winamp__pl-list {
+  max-height: 168px;
+  overflow: auto;
+  padding: 3px 0;
+}
+
+.winamp__pl-item {
+  display: flex;
+  gap: 9px;
+  width: 100%;
+  padding: 4px 10px;
+  background: none;
+  border: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #d7ddd8;
+  text-align: left;
+  cursor: default;
+}
+
+.winamp__pl-item:hover {
+  background: #16211a;
+}
+
+.winamp__pl-item[data-current='true'] {
+  background: #0f3f22;
+  color: var(--wa-green);
+}
+
+.winamp__pl-num {
+  flex: none;
+  width: 22px;
+  color: #6b756e;
+}
+
+.winamp__pl-item[data-current='true'] .winamp__pl-num {
+  color: var(--wa-green);
+}
+
+.winamp__pl-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.winamp__pl-time {
+  flex: none;
+  color: #6b756e;
+}
+
+.winamp__pl-foot {
+  padding: 4px 10px;
+  border-top: 1px solid #1e2a20;
+  font-size: 10px;
+  color: var(--wa-dim);
+  letter-spacing: 1px;
+}
+
+@media (max-width: 620px) {
+  .winamp {
+    --wa-w: min(548px, calc(100vw - 24px));
+  }
+
+  .winamp__time {
+    width: 96px;
+    font-size: 26px;
+  }
+
+  .winamp__slider--vol {
+    width: 96px;
+  }
+}
