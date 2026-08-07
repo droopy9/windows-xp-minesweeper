@@ -1,0 +1,332 @@
+/* ------------------------------------------------------------------ *
+ * $WINDOWS ticker
+ *
+ * A small piece of desk hardware: brushed bezel, a recessed phosphor
+ * screen with a crawl, one blinking call to action and a live LED. It
+ * sits centred above the taskbar, clear of the icon grid on the left
+ * and the Recycle Bin on the right.
+ * ------------------------------------------------------------------ */
+
+.tick {
+  --tick-green: #4dffa0;
+  --tick-amber: #ffc23f;
+
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 700;
+
+  width: 404px;
+  max-width: calc(100vw - 32px);
+  height: 40px;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+
+  border-radius: 7px;
+  border: 1px solid #0d1119;
+  /* Bezel: a light top face rolling into a dark underside. */
+  background: linear-gradient(180deg, #576172 0%, #454e5e 22%, #333b49 46%, #232a35 66%, #171c25 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 -1px 0 rgb(0 0 0 / 0.5),
+    0 3px 10px rgb(0 0 0 / 0.45);
+  animation: tick-in var(--dur-base) var(--ease-out);
+}
+
+@keyframes tick-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+/* -- The pressable face --------------------------------------------- */
+
+.tick__body {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 8px;
+  border: none;
+  background: none;
+  cursor: default;
+}
+
+.tick__body:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.tick__body:focus-visible {
+  outline: 2px solid var(--tick-green);
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+
+/* -- Live LED -------------------------------------------------------- */
+
+.tick__led {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2a4a38;
+  box-shadow: inset 0 0 2px rgb(0 0 0 / 0.8);
+}
+
+.tick[data-live='true'] .tick__led {
+  background: var(--tick-green);
+  box-shadow:
+    0 0 6px rgb(77 255 160 / 0.9),
+    0 0 12px rgb(77 255 160 / 0.5);
+  animation: tick-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes tick-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* -- Blinking call to action ----------------------------------------- */
+
+.tick__buy {
+  flex: none;
+  /* @font-face for this lives in leaderboard.css, which the bundle
+     always includes. */
+  font-family: 'Press Start 2P', 'Courier New', ui-monospace, monospace;
+  font-size: 8.5px;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: var(--tick-amber);
+  /* Single-weight bitmap face: a hairline stroke stands in for bold. */
+  -webkit-text-stroke: 0.4px currentColor;
+  text-shadow: 0 0 7px rgb(255 194 63 / 0.75);
+  animation: tick-blink 1.4s steps(2, end) infinite;
+}
+
+@keyframes tick-blink {
+  50% {
+    opacity: 0.22;
+  }
+}
+
+/* -- Screen ---------------------------------------------------------- */
+
+.tick__screen {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  border-radius: 3px;
+  border: 1px solid #0a1f14;
+  background: linear-gradient(180deg, #06180f, #03100a);
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 0.75),
+    inset 0 0 14px rgb(77 255 160 / 0.09);
+}
+
+/* Scanlines plus a tube vignette, the same grammar as the leaderboard. */
+.tick__screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(180deg, rgb(0 0 0 / 0.28) 0 1px, rgb(0 0 0 / 0) 1px 3px),
+    radial-gradient(120% 140% at 50% 50%, rgb(0 0 0 / 0) 55%, rgb(0 0 0 / 0.45) 100%);
+}
+
+.tick__track {
+  display: flex;
+  flex: none;
+  width: max-content;
+  will-change: transform;
+  animation-name: tick-crawl;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* Two identical runs sit side by side; sliding exactly half the track
+   lands the second where the first began, so the loop has no seam. */
+@keyframes tick-crawl {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.tick__run {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  white-space: pre;
+  color: var(--tick-green);
+  text-shadow:
+    0 0 6px rgb(77 255 160 / 0.75),
+    0 0 14px rgb(77 255 160 / 0.35);
+}
+
+.tick__body:hover:not(:disabled) .tick__run {
+  color: #8effc4;
+}
+
+/* -- Copy affordance -------------------------------------------------- */
+
+.tick__copy {
+  flex: none;
+  width: 15px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+  color: #9fb0c8;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
+}
+
+.tick__body:hover:not(:disabled) .tick__copy {
+  color: #e8f1ff;
+}
+
+.tick[data-state='copied'] .tick__copy {
+  color: var(--tick-green);
+  text-shadow: 0 0 8px rgb(77 255 160 / 0.8);
+}
+
+.tick[data-state='failed'] .tick__copy {
+  color: #ff7a6a;
+}
+
+/* A flash of the screen confirms the press even if the bubble is missed. */
+.tick[data-state='copied'] .tick__screen {
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 0.75),
+    inset 0 0 22px rgb(77 255 160 / 0.4);
+  border-color: var(--tick-green);
+}
+
+/* -- Hide button ------------------------------------------------------ */
+
+.tick__close {
+  flex: none;
+  align-self: stretch;
+  width: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: #8d99ac;
+  font-size: 13px;
+  line-height: 1;
+  cursor: default;
+}
+
+.tick__close:hover {
+  background: rgb(255 255 255 / 0.14);
+  color: #fff;
+}
+
+/* -- Copied bubble ----------------------------------------------------- */
+
+.tick__bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translateX(-50%) translateY(4px);
+  padding: 6px 11px;
+  border-radius: 5px;
+  border: 1px solid #2f6b4c;
+  background: linear-gradient(180deg, #0d2a1c, #071a11);
+  color: var(--tick-green);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+/* The tail, so the bubble reads as belonging to the gadget. */
+.tick__bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%) translateY(-5px) rotate(45deg);
+  border-right: 1px solid #2f6b4c;
+  border-bottom: 1px solid #2f6b4c;
+  background: #081b12;
+}
+
+.tick:not([data-state='idle']) .tick__bubble {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.tick[data-state='failed'] .tick__bubble {
+  border-color: #6b3030;
+  color: #ff9d8f;
+  background: linear-gradient(180deg, #2a0d0d, #1a0707);
+}
+
+.tick[data-state='failed'] .tick__bubble::after {
+  border-color: #6b3030;
+  background: #1b0808;
+}
+
+/* -- Adaptations ------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .tick {
+    width: 320px;
+    height: 36px;
+  }
+
+  .tick__buy {
+    font-size: 7.5px;
+  }
+
+  .tick__run {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tick,
+  .tick__track,
+  .tick__buy,
+  .tick[data-live='true'] .tick__led {
+    animation: none;
+  }
+
+  /* Without the crawl the run must fit, so the component hands us the
+     shortened address instead of the full one. */
+  .tick__run + .tick__run {
+    display: none;
+  }
+}

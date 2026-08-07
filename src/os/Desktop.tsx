@@ -4,6 +4,7 @@ import { Window } from './Window'
 import { Taskbar } from './Taskbar'
 import { StartMenu } from './StartMenu'
 import { Leaderboard } from './Leaderboard'
+import { Ticker } from './Ticker'
 import { Dialog } from './Dialog'
 import { useContextMenu, type MenuItem } from './ContextMenu'
 import { useCoarsePointer } from './usePointer'
@@ -100,6 +101,7 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
   const [sort, setSort] = useState<SortKey>('default')
   const [refreshKey, setRefreshKey] = useState(0)
   const [showNote, setShowNote] = useState(true)
+  const [showTicker, setShowTicker] = useState(true)
   const [properties, setProperties] = useState<Shortcut | 'desktop' | null>(null)
 
   const coarse = useCoarsePointer()
@@ -172,10 +174,16 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
         checked: showNote,
         onSelect: () => setShowNote((v) => !v),
       },
+      {
+        kind: 'item',
+        label: showTicker ? 'Hide token ticker' : 'Show token ticker',
+        checked: showTicker,
+        onSelect: () => setShowTicker((v) => !v),
+      },
       { kind: 'separator' },
       { kind: 'item', label: 'Properties', onSelect: () => setProperties('desktop') },
     ],
-    [open, showNote, sort],
+    [open, showNote, showTicker, sort],
   )
 
   const iconMenu = useCallback(
@@ -257,6 +265,8 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
         {renderIcon(RECYCLE_BIN, true)}
 
         {showNote ? <Leaderboard onClose={() => setShowNote(false)} /> : null}
+
+        {showTicker ? <Ticker onClose={() => setShowTicker(false)} /> : null}
 
         {windows.map((win) => (
           <Window key={win.id} win={win} active={activeId === win.id}>
