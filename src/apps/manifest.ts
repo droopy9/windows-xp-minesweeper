@@ -18,6 +18,7 @@ export type AppId =
   | 'winamp'
   | 'viewer'
   | 'icq'
+  | 'pinball'
 
 export interface AppSpec {
   title: string
@@ -116,6 +117,16 @@ export const APPS: Record<AppId, AppSpec> = {
     minHeight: 300,
     resizable: true,
     singleInstance: false,
+  },
+  pinball: {
+    title: '3D Pinball for Windows - Space Cadet',
+    icon: 'pinball',
+    width: 380,
+    height: 700,
+    minWidth: 260,
+    minHeight: 360,
+    resizable: true,
+    singleInstance: true,
   },
   icq: {
     title: 'ICQ',

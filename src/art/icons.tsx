@@ -542,6 +542,61 @@ export function IcqIcon({ size = 32, className, style }: IconProps) {
   )
 }
 
+/* -- 3D Pinball ----------------------------------------------------- */
+
+export function PinballIcon({ size = 32, className, style }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} style={style}>
+      <defs>
+        <linearGradient id="pb-table" x1="0.2" y1="0" x2="0.8" y2="1">
+          <stop offset="0" stopColor="#2a5bd7" />
+          <stop offset="0.5" stopColor="#123a9c" />
+          <stop offset="1" stopColor="#071c52" />
+        </linearGradient>
+        <linearGradient id="pb-rail" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset="0.5" stopColor="#b9c8e8" />
+          <stop offset="1" stopColor="#5b6a92" />
+        </linearGradient>
+        <radialGradient id="pb-ball" cx="0.34" cy="0.3" r="0.75">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset="0.45" stopColor="#cdd6e6" />
+          <stop offset="1" stopColor="#5c667f" />
+        </radialGradient>
+      </defs>
+      {/* Cabinet, seen slightly from above like the real table. */}
+      <path
+        d="M7 2.5h18a2.5 2.5 0 0 1 2.5 2.5v22a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 27V5A2.5 2.5 0 0 1 7 2.5z"
+        fill="url(#pb-table)"
+        stroke="#04102f"
+        strokeWidth="1.2"
+      />
+      {/* Horseshoe lane over the top. */}
+      <path
+        d="M9 13a7 7 0 0 1 14 0"
+        fill="none"
+        stroke="url(#pb-rail)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      {/* Launch lane. */}
+      <path d="M24.6 9v16" stroke="url(#pb-rail)" strokeWidth="1.4" strokeLinecap="round" />
+      {/* Bumpers. */}
+      <circle cx="12" cy="15.5" r="2.4" fill="#4fe3ff" stroke="#0a3d5c" strokeWidth="0.8" />
+      <circle cx="18.5" cy="14" r="2.4" fill="#ff5ec7" stroke="#5c1042" strokeWidth="0.8" />
+      {/* Flippers. */}
+      <path
+        d="M9.5 23.5 14 25.6M22 23.5 17.5 25.6"
+        stroke="#e8433a"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      {/* Ball. */}
+      <circle cx="14.6" cy="19.6" r="2.6" fill="url(#pb-ball)" stroke="#2b3350" strokeWidth="0.6" />
+    </svg>
+  )
+}
+
 /* -- Icon registry — apps and shortcuts refer to icons by name ------- */
 
 export const ICONS = {
@@ -565,6 +620,7 @@ export const ICONS = {
   winamp: WinampIcon,
   picture: PictureIcon,
   icq: IcqIcon,
+  pinball: PinballIcon,
 } as const
 
 export type IconName = keyof typeof ICONS

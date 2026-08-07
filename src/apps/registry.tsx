@@ -1,5 +1,6 @@
 import type { WindowInstance } from '../os/store'
 import { Minesweeper } from './minesweeper/Minesweeper'
+import { Pinball } from './pinball/Pinball'
 import { Explorer } from './Explorer'
 import { Notepad } from './Notepad'
 import { Browser } from './Browser'
@@ -17,6 +18,8 @@ export function AppView({ win }: { win: WindowInstance }) {
   switch (win.appId) {
     case 'minesweeper':
       return <Minesweeper />
+    case 'pinball':
+      return <Pinball win={win} />
     case 'explorer':
       return <Explorer win={win} />
     case 'notepad':

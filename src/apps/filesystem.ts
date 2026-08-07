@@ -131,6 +131,7 @@ export const FOLDERS: Record<FolderId, Folder> = {
     parent: 'programFiles',
     entries: [
       { kind: 'app', id: 'winmine', name: 'Minesweeper', icon: 'minesweeper', app: 'minesweeper' },
+      { kind: 'app', id: 'pinball', name: '3D Pinball', icon: 'pinball', app: 'pinball' },
       { kind: 'doc', id: 'rules', name: 'rules.txt', icon: 'textFile', doc: 'rules' },
     ],
   },

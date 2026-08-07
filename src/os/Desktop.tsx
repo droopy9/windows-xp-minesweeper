@@ -37,6 +37,7 @@ const SHORTCUTS: Shortcut[] = [
     kind: 'system',
   },
   { id: 'minesweeper', label: 'Minesweeper', icon: 'minesweeper', app: 'minesweeper', kind: 'program' },
+  { id: 'pinball', label: '3D Pinball', icon: 'pinball', app: 'pinball', kind: 'program' },
   { id: 'ie', label: 'Internet Explorer', icon: 'internet', app: 'browser', kind: 'program' },
   { id: 'winamp', label: 'Winamp', icon: 'winamp', app: 'winamp', kind: 'program' },
   { id: 'paint', label: 'Paint', icon: 'paint', app: 'paint', kind: 'program' },

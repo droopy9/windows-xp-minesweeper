@@ -81,6 +81,15 @@ export function StartMenu({ onShutDown }: { onShutDown: () => void }) {
             type="button"
             role="menuitem"
             className="startmenu__item"
+            onClick={() => open('pinball')}
+          >
+            <Icon name="pinball" size={24} />
+            3D Pinball
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="startmenu__item"
             onClick={() => open('winamp')}
           >
             <Icon name="winamp" size={24} />
