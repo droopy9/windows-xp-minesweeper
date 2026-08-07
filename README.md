@@ -2,8 +2,8 @@
 
 A single web page that *is* a Windows XP desktop. Open the URL and you get Bliss, desktop
 icons, a Start menu and a taskbar. Everything else happens in draggable windows inside that
-page — Minesweeper, Paint, Winamp, a live pump.fun browser, and an ICQ chat shared with
-everyone else who has the page open.
+page — Minesweeper, 3D Pinball, Paint, Winamp, a live pump.fun browser, and an ICQ chat
+shared with everyone else who has the page open.
 
 ```bash
 bun install
@@ -17,6 +17,7 @@ back end. Vite proxies `/api` and `/ws` to it, so you only ever open the Vite UR
 bun run build && bun run start   # one process, one origin, on :8787
 bun run typecheck
 bun run music                    # re-render the Winamp tracks
+bun run test                     # treasury and payout-safety tests
 ```
 
 Deep link straight to an app with `?app=minesweeper` (`?app=browser`, `?app=icq`,
@@ -28,6 +29,17 @@ Deep link straight to an app with `?app=minesweeper` (`?app=browser`, `?app=icq`
 First click is never a mine. Right-click flags, right-click again for `?`. Both mouse
 buttons — or the middle button — chord a satisfied number. Losing reveals the field and
 crosses out the flags you got wrong; winning offers the Best Times table, which persists.
+
+**3D Pinball — Space Cadet** — the whole table, simulated: a plunger you charge, two
+flippers on a rotating capsule solver, pop bumpers, a drop-target bank that raises the
+multiplier, three rank lanes that promote you from Cadet to Fleet Admiral, a Hyperspace
+saucer, and a tilt meter that punishes a third nudge. Z and `/` flip, Space launches, X and
+C nudge, F2 starts, F3 pauses. High scores persist.
+
+**Token ticker** — a desk gadget above the taskbar: a phosphor crawl of the $WINDOWS contract
+address with a blinking call to action. Click it to copy the address. It reads the mint the
+API publishes, or `VITE_TOKEN_CA` from the build when there is no server. Right-click the
+desktop to hide it.
 
 **Paint** — a real canvas. Pencil, brush, eraser, airbrush, flood fill, colour picker, line,
 rectangle, filled rectangle, ellipse; four brush sizes; the classic 28-colour palette; undo,
@@ -62,51 +74,96 @@ Scores, players, wallets, rounds and prize records live in SQLite (`node:sqlite`
 build) at `server/data/desktop.db`, so standings survive a restart and are shared across every
 visitor.
 
-### Turning payouts on
+### How payment works
 
-**Payouts are off by default and nothing is transferred.** Prizes are still recorded and shown
-on the note, marked `pending` (has a wallet) or `no wallet`.
+**Nothing is ever sent automatically.** When a round ends the winner is recorded as a prize
+row, and there it stays until a human approves it. That is a deliberate answer to the trust
+problem below: a fabricated time can win a round, but it cannot move a token on its own.
 
-A keypair on its own is not enough. To pay a prize the treasury needs, in order:
+Two processes, with different privileges:
 
-1. **The $WINDOWS token to exist** — an SPL mint you created, with a decimal count.
-2. **A treasury keypair** — `bun run treasury new` generates one and prints the secret once.
-   It writes nothing to disk; put it in `.env`, which is git-ignored.
-3. **Tokens in the treasury's associated account** for that mint.
-4. **SOL in the treasury.** Not just for fees. The first time any given winner is paid, the
-   server creates a token account for them and pays about **0.002 SOL of rent** to do it.
-   Run out of SOL and payouts fail even with plenty of tokens.
-5. **A real RPC endpoint.** The public mainnet RPC is rate-limited hard; use Helius,
-   QuickNode, Alchemy or similar.
+| | reads | can it sign? |
+|---|---|---|
+| the web server | mint, amounts, treasury **address** | **no** |
+| `tools/treasury.mjs` | those plus `TREASURY_SECRET_KEY` | yes, when you run it |
 
-`bun run treasury check` verifies every one of those against the live chain and reports how
-many rounds the current balances can fund.
+`server/` contains no keypair handling, no signing and no import of `tools/chain.mjs` — a test
+asserts that and fails the suite if it ever changes. Compromising the public server gets an
+attacker the leaderboard, not the treasury.
 
-Then set:
+A prize moves through:
 
-```bash
-SOLANA_RPC_URL=https://...        # an RPC endpoint
-WINDOWS_TOKEN_MINT=<mint address> # the $WINDOWS SPL mint
-TREASURY_SECRET_KEY=<base58 or JSON array>
-PRIZE_BEGINNER=100                # amounts default to 0
-PRIZE_INTERMEDIATE=250
-PRIZE_EXPERT=1000
-ROUND_MS=600000                   # optional, 10 min by default
+```
+unclaimed                    winner never entered a wallet — nobody to pay
+awaiting  → approved         you released it
+          → rejected         you declined it
+approved  → sending          submitted, signature recorded before confirming
+sending   → sent             confirmed on chain
+          → approved         never landed; safe to try again
+failed    → approved         you retried it
 ```
 
-The server logs on boot whether payouts are enabled and what is missing. The key is read from
-the environment and held in memory only — nothing here generates, stores or transmits a key,
-and the address field asks for a **public address only**, never a seed phrase.
+The signature is written to the database **before** confirmation is awaited. If the process
+dies mid-payment, the next run finds that signature and asks the chain what happened instead
+of sending a second transfer. `(round_id, mode)` is unique, so settling the same round twice
+cannot create a second obligation either.
+
+### Running a payout
+
+```bash
+node tools/treasury.mjs new                 # generate a treasury keypair
+node tools/treasury.mjs inspect <mint>      # can prizes be paid in this token?
+node tools/treasury.mjs check               # verify config against the chain
+node tools/treasury.mjs prizes              # the queue
+node tools/treasury.mjs approve 7 8         # release two, or --all
+node tools/treasury.mjs reject 9 "faked"    # decline one
+node tools/treasury.mjs pay                 # send everything approved
+node tools/treasury.mjs send <wallet> 100   # a one-off, outside the queue
+```
+
+`pay` prints the whole batch, the treasury balance and the SOL on hand, then asks you to type
+`yes`. It refuses the batch outright if the total exceeds the balance, if a single prize is
+above `MAX_PRIZE`, or if there is not enough SOL to open token accounts for the winners. Pass
+`--yes` only when you mean it.
+
+### What the treasury needs
+
+1. **The token to exist.** On pump.fun the mint address only appears once it is live.
+2. **A treasury keypair** — `node tools/treasury.mjs new` prints the secret once and writes
+   nothing to disk. Put it in `.env`, which is git-ignored.
+3. **Tokens in the treasury's associated account** for that mint.
+4. **SOL in the treasury.** Not just for fees: the first time any given winner is paid, a
+   token account is created for them at about **0.002 SOL of rent**. Run out of SOL and
+   payouts fail while the token balance still looks healthy.
+5. **A real RPC endpoint.** The public mainnet RPC is rate-limited hard.
+
+`node tools/treasury.mjs check` verifies all of it against the live chain and reports how many
+rounds the current balances fund.
+
+### pump.fun tokens are Token-2022
+
+Tokens launched on pump.fun are **not** classic SPL — they are Token-2022 mints carrying
+`MetadataPointer` and `TokenMetadata` extensions. The token program is read off the mint
+account rather than assumed, and each extension is judged on whether it changes what the
+winner receives:
+
+- **refused** — `NonTransferable`, a set `TransferHook`, or accounts that default to frozen.
+  A transfer either could not be built correctly or could never arrive.
+- **disclosed** — `TransferFeeConfig`. The prize arrives smaller, so `check` and `pay` show
+  what actually lands rather than what was promised.
+- **warned** — `PermanentDelegate`, `PausableConfig`, `MintCloseAuthority`. Harmless to the
+  transfer, worth knowing you are paying in.
+
+Run `inspect` on the mint before wiring it up; it answers payable or not in one line.
 
 ### Two things to know before funding a treasury
 
 1. **Times are self-reported.** The browser that played the game tells the server what it
    scored. `server/leaderboard.mjs` rejects the physically impossible (per-mode floors) and
    rate-limits submissions, but a determined player can still post a fabricated time.
-   Verifying properly would mean running the game itself on the server. **Do not attach a
-   funded treasury to this without adding server-side validation** — the standings are built
-   to be social, not adversarial. (This is deliberately not said on the note itself; it is a
-   note for whoever runs the site, not for players.)
+   Verifying properly would mean running the game itself on the server. The approval queue is
+   what makes this survivable with real funds — **read every prize before you approve it**,
+   and keep `MAX_PRIZE` set to something you could stand to lose.
 2. **A winner with no wallet cannot be paid.** Those prizes are recorded as `unclaimed`
    rather than sitting in a queue pretending a transfer is coming.
 
@@ -180,15 +237,21 @@ server/
 ├── images.mjs     coin thumbnail proxy — allow-list, resize, cache
 ├── pumplive.mjs   live mint feed over a socket to pumpportal
 ├── db.mjs         SQLite schema and queries
-├── leaderboard.mjs  rounds, score validation, settlement
-└── payouts.mjs    $WINDOWS SPL transfers (inert unless configured)
-tools/make-music.mjs   the chiptune renderer
+├── leaderboard.mjs  rounds, score validation, settlement (records, never pays)
+└── payouts.mjs    prize config and wallet validation — holds no key, cannot sign
+tools/
+├── treasury.mjs   the operator's console: queue, approve, pay
+├── chain.mjs      the only module that can sign — deliberately outside server/
+├── queue.mjs      when a prize may be sent, and when it must not be
+└── make-music.mjs the chiptune renderer
+test/treasury.test.mjs  amounts, the prize state machine, the double-pay guard
 src/
 ├── os/            store.ts (zustand window manager), net.ts (shared socket),
 │                  Window, Desktop, Taskbar, StartMenu, Menu, Dialog,
-│                  ContextMenu, Leaderboard
+│                  ContextMenu, Leaderboard, Ticker
 ├── apps/
 │   ├── minesweeper/  engine.ts (pure rules) · sprites.ts (pixel art)
+│   ├── pinball/      table.ts (geometry) · engine.ts (physics) · render.ts · audio.ts
 │   ├── manifest.ts   app metadata: default geometry, resizability
 │   ├── filesystem.ts the folder tree, documents and pictures
 │   └── Paint · Winamp · Browser · Icq · Explorer · Notepad · Viewer
