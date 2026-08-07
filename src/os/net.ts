@@ -33,6 +33,19 @@ export interface BoardRow {
   seconds: number
 }
 
+/**
+ * Payment is operator-approved, so a prize spends most of its life
+ * waiting on a human rather than on the chain.
+ */
+export type PrizeStatus =
+  | 'unclaimed'
+  | 'awaiting'
+  | 'approved'
+  | 'sending'
+  | 'sent'
+  | 'failed'
+  | 'rejected'
+
 export interface Prize {
   id: number
   round_id: number
@@ -42,18 +55,21 @@ export interface Prize {
   wallet: string | null
   seconds: number
   amount: number
-  status: 'pending' | 'sent' | 'failed' | 'unclaimed'
+  status: PrizeStatus
   signature: string | null
   error: string | null
   created_at: number
 }
 
 export interface PayoutStatus {
-  enabled: boolean
+  /** Always 'manual': nothing is sent without an operator approving it. */
+  mode: 'manual'
+  configured: boolean
   symbol: string
   mint: string | null
   treasury: string | null
   amounts: Record<Mode, number>
+  maxPrize: number
   missing: string[]
   error: string | null
 }
@@ -157,8 +173,24 @@ function url(): string {
   return `${proto}://${window.location.host}/ws`
 }
 
-function send(payload: Record<string, unknown>): void {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload))
+/** False when the socket is not up, so callers can say so out loud. */
+function send(payload: Record<string, unknown>): boolean {
+  if (socket?.readyState !== WebSocket.OPEN) return false
+  socket.send(JSON.stringify(payload))
+  return true
+}
+
+/** Guards against a request that is sent but never answered. */
+let walletTimer = 0
+
+function failWallet(error: string): void {
+  window.clearTimeout(walletTimer)
+  useNet.setState({ walletPending: false, walletError: error })
+}
+
+function notice(text: string): void {
+  useNet.setState({ scoreNotice: text })
+  window.setTimeout(() => useNet.setState({ scoreNotice: null }), 6000)
 }
 
 export const useNet = create<NetState>((set, get) => ({
@@ -185,13 +217,26 @@ export const useNet = create<NetState>((set, get) => ({
   },
 
   lockWallet: (wallet) => {
+    const trimmed = wallet.trim()
+    if (trimmed === '') return
     set({ walletPending: true, walletError: null })
-    send({ type: 'wallet', wallet: wallet.trim() })
+
+    if (!send({ type: 'wallet', wallet: trimmed })) {
+      failWallet('Not connected to the score server. Try again in a moment.')
+      return
+    }
+    // The server answers every wallet message, but a dropped connection
+    // mid-flight would otherwise leave the form spinning for good.
+    window.clearTimeout(walletTimer)
+    walletTimer = window.setTimeout(() => {
+      if (useNet.getState().walletPending) failWallet('No answer from the server. Try again.')
+    }, 8000)
   },
 
   submitScore: (mode, seconds) => {
-    if (!get().me) return
-    send({ type: 'score', mode, seconds })
+    if (get().me === null || !send({ type: 'score', mode, seconds })) {
+      notice('Offline — that time was not posted to the prize board.')
+    }
   },
 
   clearWalletError: () => set({ walletError: null }),
@@ -276,6 +321,7 @@ export function connectDesktop(): void {
         }
         case 'walletResult': {
           const okFlag = msg.ok === true
+          window.clearTimeout(walletTimer)
           useNet.setState((s) => ({
             walletPending: false,
             walletError: okFlag ? null : ((msg.error as string) ?? 'could not save that address'),
@@ -300,6 +346,7 @@ export function connectDesktop(): void {
 
     next.onclose = () => {
       useNet.setState({ status: 'offline' })
+      if (useNet.getState().walletPending) failWallet('Connection lost. Try that address again.')
       socket = null
       attempt = Math.min(attempt + 1, 6)
       window.setTimeout(open, 500 * 2 ** (attempt - 1))

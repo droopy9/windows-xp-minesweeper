@@ -1,42 +1,30 @@
 /* ------------------------------------------------------------------ *
- * $WINDOWS prize payouts
+ * $WINDOWS prize configuration
  *
- * This module can move real tokens, so it is off unless an operator
- * turns it on deliberately. It needs all three of:
+ * THIS MODULE CANNOT MOVE MONEY, AND THAT IS THE POINT.
  *
- *   SOLANA_RPC_URL       an RPC endpoint
- *   WINDOWS_TOKEN_MINT   the $WINDOWS SPL mint address
- *   TREASURY_SECRET_KEY  the paying wallet's secret key
+ * It reads public configuration — the mint, the symbol, the prize
+ * amounts — and validates the wallet addresses players type in. The
+ * treasury secret is never read here, so the long-running web server
+ * has nothing to sign with. Payment lives in tools/chain.mjs, reached
+ * only by an operator running the CLI:
  *
- * With any of them missing, prizes are still recorded and shown on the
- * leaderboard, but they sit at status "pending" and nothing is
- * transferred. Nothing here ever generates or stores a key: the secret
- * is read from the environment and held only in memory.
+ *   node tools/treasury.mjs prizes     see who is owed what
+ *   node tools/treasury.mjs approve 7  release one prize
+ *   node tools/treasury.mjs pay        send everything approved
  *
- * Amounts are per mode and default to 0, so even a fully configured
- * treasury pays nothing until the operator sets them.
+ * Winners are recorded either way. Nothing is transferred until a human
+ * approves it, which is what keeps a fabricated time from being able to
+ * empty the treasury on its own.
  * ------------------------------------------------------------------ */
 
-import {
-  Connection,
-  Keypair,
-  PublicKey,
-  Transaction,
-  sendAndConfirmTransaction,
-} from '@solana/web3.js'
-import {
-  createTransferCheckedInstruction,
-  getAssociatedTokenAddress,
-  getMint,
-  getAccount,
-  createAssociatedTokenAccountInstruction,
-  TOKEN_PROGRAM_ID,
-} from '@solana/spl-token'
-import bs58 from 'bs58'
+import { PublicKey } from '@solana/web3.js'
 
-const RPC = process.env.SOLANA_RPC_URL ?? ''
-const MINT = process.env.WINDOWS_TOKEN_MINT ?? ''
-const SECRET = process.env.TREASURY_SECRET_KEY ?? ''
+const MINT = (process.env.WINDOWS_TOKEN_MINT ?? '').trim()
+const RPC = (process.env.SOLANA_RPC_URL ?? '').trim()
+
+/** Public address only — shown on the leaderboard, never signed with. */
+const TREASURY_ADDRESS = (process.env.TREASURY_ADDRESS ?? '').trim()
 
 export const PRIZE_AMOUNTS = {
   beginner: Number(process.env.PRIZE_BEGINNER ?? 0),
@@ -46,56 +34,12 @@ export const PRIZE_AMOUNTS = {
 
 export const TOKEN_SYMBOL = process.env.TOKEN_SYMBOL ?? '$WINDOWS'
 
-/** Parses either a base58 key or a JSON byte array, as both are common. */
-function loadKeypair(secret) {
-  const trimmed = secret.trim()
-  if (!trimmed) return null
-  try {
-    if (trimmed.startsWith('[')) {
-      return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(trimmed)))
-    }
-    return Keypair.fromSecretKey(bs58.decode(trimmed))
-  } catch {
-    return null
-  }
-}
-
-let treasury = null
-let connection = null
-let mintKey = null
-let configError = null
-
-if (RPC && MINT && SECRET) {
-  treasury = loadKeypair(SECRET)
-  if (!treasury) {
-    configError = 'TREASURY_SECRET_KEY could not be parsed'
-  } else {
-    try {
-      mintKey = new PublicKey(MINT)
-      connection = new Connection(RPC, 'confirmed')
-    } catch {
-      configError = 'WINDOWS_TOKEN_MINT is not a valid address'
-      treasury = null
-    }
-  }
-}
-
-export function payoutStatus() {
-  const configured = Boolean(treasury && connection && mintKey)
-  const missing = []
-  if (!RPC) missing.push('SOLANA_RPC_URL')
-  if (!MINT) missing.push('WINDOWS_TOKEN_MINT')
-  if (!SECRET) missing.push('TREASURY_SECRET_KEY')
-  return {
-    enabled: configured,
-    symbol: TOKEN_SYMBOL,
-    mint: configured ? MINT : null,
-    treasury: configured && treasury ? treasury.publicKey.toBase58() : null,
-    amounts: PRIZE_AMOUNTS,
-    missing,
-    error: configError,
-  }
-}
+/**
+ * A ceiling the server refuses to record above, whatever the
+ * environment says. It bounds a fat-fingered PRIZE_EXPERT before the
+ * number ever reaches an operator's approval prompt.
+ */
+export const MAX_PRIZE = Number(process.env.MAX_PRIZE ?? 1_000_000)
 
 /** True for a syntactically valid, on-curve Solana wallet address. */
 export function isValidWallet(value) {
@@ -116,63 +60,31 @@ export function normaliseWallet(value) {
   return new PublicKey(String(value).trim()).toBase58()
 }
 
-/**
- * Transfers `amount` whole tokens to `wallet`. Resolves with a signature
- * or throws — the caller records the outcome against the prize row.
- */
-export async function sendPrize({ wallet, amount }) {
-  if (!treasury || !connection || !mintKey) throw new Error('payouts are not configured')
-  if (!isValidWallet(wallet)) throw new Error('invalid destination wallet')
-  if (!(amount > 0)) throw new Error('prize amount is zero')
+/** The prize for a mode, clamped to something an operator can survive. */
+export function prizeFor(mode) {
+  const configured = PRIZE_AMOUNTS[mode] ?? 0
+  if (!Number.isFinite(configured) || configured <= 0) return 0
+  return Math.min(configured, MAX_PRIZE)
+}
 
-  const destination = new PublicKey(wallet)
-  const mintInfo = await getMint(connection, mintKey)
-  const raw = BigInt(Math.round(amount * 10 ** mintInfo.decimals))
+export function payoutStatus() {
+  const missing = []
+  if (!MINT) missing.push('WINDOWS_TOKEN_MINT')
+  if (!RPC) missing.push('SOLANA_RPC_URL')
 
-  const fromAta = await getAssociatedTokenAddress(mintKey, treasury.publicKey)
-  const toAta = await getAssociatedTokenAddress(mintKey, destination)
-
-  const fromAccount = await getAccount(connection, fromAta)
-  if (fromAccount.amount < raw) {
-    throw new Error('treasury balance is lower than the prize')
+  return {
+    /** Payment is always operator-approved; there is no automatic mode. */
+    mode: 'manual',
+    /** Enough configuration to name the token a prize is denominated in. */
+    configured: Boolean(MINT),
+    symbol: TOKEN_SYMBOL,
+    // Public information, and the desktop ticker needs it whether or not
+    // a treasury exists yet.
+    mint: MINT || null,
+    treasury: TREASURY_ADDRESS || null,
+    amounts: PRIZE_AMOUNTS,
+    maxPrize: MAX_PRIZE,
+    missing,
+    error: null,
   }
-
-  const tx = new Transaction()
-
-  // The winner may never have held this token before.
-  let needsAta = false
-  try {
-    await getAccount(connection, toAta)
-  } catch {
-    needsAta = true
-  }
-  if (needsAta) {
-    tx.add(
-      createAssociatedTokenAccountInstruction(
-        treasury.publicKey,
-        toAta,
-        destination,
-        mintKey,
-        TOKEN_PROGRAM_ID,
-      ),
-    )
-  }
-
-  tx.add(
-    createTransferCheckedInstruction(
-      fromAta,
-      mintKey,
-      toAta,
-      treasury.publicKey,
-      raw,
-      mintInfo.decimals,
-      [],
-      TOKEN_PROGRAM_ID,
-    ),
-  )
-
-  return sendAndConfirmTransaction(connection, tx, [treasury], {
-    commitment: 'confirmed',
-    maxRetries: 3,
-  })
 }

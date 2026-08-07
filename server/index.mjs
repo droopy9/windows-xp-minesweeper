@@ -460,6 +460,11 @@ wss.on('close', () => clearInterval(heartbeat))
 onChange((payload) => broadcast(payload))
 startScheduler()
 
+// The CLI approves and pays in its own process, writing to the same
+// database. Re-broadcast on a slow beat so open desktops see a prize
+// change from "awaiting" to "sent" without a refresh.
+setInterval(() => broadcast({ type: 'leaderboard', state: leaderboardState() }), 15_000)
+
 // New mints are pushed straight through to every open browser window.
 startPumpLive((coins) => broadcast({ type: 'pumpLive', coins }))
 
@@ -470,13 +475,13 @@ server.listen(PORT, () => {
   console.log(`  GET  /api/leaderboard`)
   console.log(`  WS   /ws`)
   console.log(`  modes: ${MODES.join(', ')}`)
-  if (payouts.enabled) {
-    console.log(`  payouts ENABLED — ${payouts.symbol} from ${payouts.treasury}`)
-    console.log(`  amounts: ${JSON.stringify(payouts.amounts)}`)
-  } else {
-    console.log(
-      `  payouts DISABLED — prizes are recorded but nothing is sent.` +
-        (payouts.missing.length ? ` Missing: ${payouts.missing.join(', ')}` : ''),
-    )
-  }
+  console.log(`  prizes: ${payouts.symbol} ${JSON.stringify(payouts.amounts)}`)
+  console.log(
+    payouts.configured
+      ? `  mint: ${payouts.mint}`
+      : `  mint: not set${payouts.missing.length ? ` (missing ${payouts.missing.join(', ')})` : ''}`,
+  )
+  // Worth saying on every boot: this process cannot sign anything.
+  console.log('  payouts are operator-approved — this server holds no key and sends nothing.')
+  console.log('  review and pay with: node tools/treasury.mjs prizes')
 })

@@ -22,7 +22,7 @@
   --arc-cyan: #3df5ff;
   --arc-yellow: #ffe14d;
   --arc-white: #ffffff;
-  --arc-dim: #9fb0d8;
+  --arc-dim: #c3d1f2;
   --arc-pink: #ff5ec7;
   --arc-violet: #7b5cff;
   --arc-rule: #3a2f8f;
@@ -48,9 +48,13 @@
     inset 0 0 40px rgb(90 70 220 / 0.18),
     0 12px 34px rgb(0 0 0 / 0.55);
   font-family: var(--arc-font);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
-  line-height: 1.6;
+  /* Press Start 2P is a single-weight bitmap face: `font-weight: bold`
+     does nothing to it. A sub-pixel stroke thickens every glyph evenly
+     instead, which is what makes it legible over the CRT gradient. */
+  -webkit-text-stroke: 0.4px currentColor;
+  line-height: 1.65;
   letter-spacing: 0;
   color: var(--arc-white);
   text-transform: uppercase;
@@ -141,7 +145,7 @@
 }
 
 .arc__title {
-  font-size: 13px;
+  font-size: 15px;
   letter-spacing: 1px;
   color: var(--arc-cyan);
   text-shadow:
@@ -151,14 +155,14 @@
 
 .arc__payout {
   margin-top: 10px;
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0;
   color: var(--arc-dim);
 }
 
 .arc__payout b {
   color: var(--arc-yellow);
-  font-size: 13px;
+  font-size: 14px;
   letter-spacing: 0;
   text-shadow:
     0 0 6px rgb(255 225 77 / 0.9),
@@ -183,16 +187,17 @@
   flex: none;
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 0 10px 10px;
 }
 
 .arc__mode {
-  padding: 4px 9px;
+  padding: 4px 8px;
   border: 1px solid transparent;
   background: none;
   font-family: inherit;
-  font-size: 8px;
+  font-size: 9.5px;
   letter-spacing: 0;
   text-transform: uppercase;
   color: var(--arc-dim);
@@ -230,9 +235,9 @@
 }
 
 .arc__label {
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0;
-  color: var(--arc-yellow);
+  color: #ffe875;
   text-shadow: 0 0 8px rgb(255 225 77 / 0.55);
   padding-bottom: 7px;
   border-bottom: 1px solid var(--arc-rule);
@@ -250,8 +255,8 @@
 .arc__rank,
 .arc__score,
 .arc__name {
-  font-size: 11px;
-  line-height: 1.75;
+  font-size: 12px;
+  line-height: 1.8;
   /* currentColor picks up the per-rank colour, so every row glows in
      its own hue rather than a single flat white. */
   text-shadow: 0 0 7px currentColor;
@@ -280,7 +285,7 @@
   grid-column: 1 / -1;
   padding: 12px 0 4px;
   text-align: center;
-  font-size: 9px;
+  font-size: 10.5px;
   line-height: 2;
   letter-spacing: 0;
   color: var(--arc-cyan);
@@ -308,7 +313,7 @@
 }
 
 .arc__section-title {
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0;
   color: var(--arc-yellow);
   text-shadow: 0 0 8px rgb(255 225 77 / 0.5);
@@ -330,8 +335,9 @@
   border: 1px solid #4b6fd8;
   color: var(--arc-cyan);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 700;
+  -webkit-text-stroke: 0;
   letter-spacing: 0.4px;
   text-transform: none;
   user-select: text;
@@ -358,7 +364,7 @@
   color: var(--arc-yellow);
   text-shadow: 0 0 6px rgb(255 225 77 / 0.5);
   font-family: inherit;
-  font-size: 8px;
+  font-size: 9.5px;
   letter-spacing: 0;
   text-transform: uppercase;
   cursor: default;
@@ -370,8 +376,9 @@
 }
 
 .arc__btn:disabled {
-  border-color: #3a3a20;
-  color: #3a3a20;
+  border-color: #6e6a42;
+  color: #9a9470;
+  text-shadow: none;
 }
 
 .arc__locked {
@@ -379,10 +386,11 @@
   align-items: center;
   gap: 8px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.4px;
   text-transform: none;
+  -webkit-text-stroke: 0;
   color: #4dff88;
   text-shadow: 0 0 8px rgb(77 255 136 / 0.5);
 }
@@ -393,7 +401,7 @@
   border: none;
   background: none;
   font-family: inherit;
-  font-size: 8px;
+  font-size: 9.5px;
   letter-spacing: 0;
   text-transform: uppercase;
   color: var(--arc-yellow);
@@ -403,10 +411,13 @@
 
 .arc__msg {
   margin-top: 6px;
-  font-size: 11px;
-  letter-spacing: 0.6px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  letter-spacing: 0;
+  line-height: 1.45;
   text-transform: none;
-  color: #ff5555;
+  -webkit-text-stroke: 0;
+  color: #ff8080;
 }
 
 /* -- Winners -------------------------------------------------------- */
@@ -416,7 +427,7 @@
   grid-template-columns: 3.4em 1fr auto;
   gap: 8px;
   align-items: baseline;
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.9;
   padding: 1px 0;
 }
@@ -434,7 +445,7 @@
 }
 
 .arc__badge {
-  font-size: 7px;
+  font-size: 8px;
   letter-spacing: 0;
   padding: 2px 4px;
   border: 1px solid currentColor;
@@ -443,12 +454,19 @@
 .arc__badge--sent {
   color: #4dff88;
 }
-.arc__badge--pending {
+/* In review and queued are both "waiting on us", so they share a hue. */
+.arc__badge--awaiting,
+.arc__badge--approved {
   color: var(--arc-yellow);
+}
+.arc__badge--sending {
+  color: var(--arc-cyan);
+  animation: arc-blink 1.1s steps(2, end) infinite;
 }
 .arc__badge--failed {
   color: #ff5555;
 }
+.arc__badge--rejected,
 .arc__badge--unclaimed {
   color: var(--arc-dim);
 }
@@ -458,12 +476,14 @@
 .arc__help {
   margin-top: 8px;
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 400;
   letter-spacing: 0;
   line-height: 1.55;
   text-transform: none;
-  color: #ccd8f0;
+  /* Tahoma has a real bold; keep the pixel-font stroke off it. */
+  -webkit-text-stroke: 0;
+  color: #d7e2f6;
 }
 
 .arc__help b {
@@ -476,7 +496,7 @@
   padding: 9px 14px 11px;
   border-top: 1px solid var(--arc-rule);
   background: linear-gradient(180deg, rgb(123 92 255 / 0.14), rgb(123 92 255 / 0.04));
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0;
   color: var(--arc-white);
   display: flex;
@@ -495,7 +515,8 @@
 .score-toast {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--taskbar-h) + 18px);
+  /* Above the token ticker, which occupies the same centre line. */
+  bottom: calc(var(--taskbar-h) + 68px);
   z-index: 8600;
   transform: translateX(-50%);
   padding: 9px 16px;

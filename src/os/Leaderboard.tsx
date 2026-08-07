@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { MODES, MODE_LABEL, useNet, type Mode } from './net'
+import { MODES, MODE_LABEL, useNet, type Mode, type PrizeStatus } from './net'
 import { getSprites } from '../apps/minesweeper/sprites'
 import '../styles/leaderboard.css'
 
@@ -41,6 +41,17 @@ function mmss(ms: number): string {
 function initials(nick: string): string {
   const letters = nick.replace(/[^a-z0-9]/gi, '').toUpperCase()
   return (letters.slice(0, 3) || 'AAA').padEnd(3, '.')
+}
+
+/** What each prize status means to somebody who just won one. */
+const STATUS_LABEL: Record<PrizeStatus, string> = {
+  unclaimed: 'no wallet',
+  awaiting: 'in review',
+  approved: 'queued',
+  sending: 'sending',
+  sent: 'paid',
+  failed: 'failed',
+  rejected: 'declined',
 }
 
 function shortAddress(value: string): string {
@@ -91,7 +102,9 @@ export function Leaderboard({ onClose }: { onClose: () => void }) {
       <div className="arc__head">
         <p className="arc__title">High Scores</p>
         <p className="arc__payout" data-soon={remaining < 60_000 && remaining > 0}>
-          {status !== 'online' ? (
+          {status === 'offline' ? (
+            'server offline — retrying'
+          ) : status !== 'online' ? (
             'connecting…'
           ) : remaining <= 0 ? (
             'settling round…'
@@ -213,8 +226,15 @@ export function Leaderboard({ onClose }: { onClose: () => void }) {
                 <span className="arc__win-name" title={prize.nick}>
                   {initials(prize.nick)} · {prize.seconds}s
                 </span>
-                <span className={`arc__badge arc__badge--${prize.status}`}>
-                  {prize.status === 'unclaimed' ? 'no wallet' : prize.status}
+                <span
+                  className={`arc__badge arc__badge--${prize.status}`}
+                  title={
+                    prize.signature
+                      ? `signature ${prize.signature}`
+                      : (prize.error ?? STATUS_LABEL[prize.status])
+                  }
+                >
+                  {STATUS_LABEL[prize.status] ?? prize.status}
                 </span>
               </div>
             ))}
@@ -226,8 +246,9 @@ export function Leaderboard({ onClose }: { onClose: () => void }) {
           <p className="arc__section-title">How this works</p>
           <p className="arc__help">
             Finish a game and your time is posted here automatically. Every ten minutes the
-            fastest run in each mode wins that mode&apos;s <b>{token}</b> prize, paid straight to
-            the wallet you entered. Paste a public address only — never a seed phrase.
+            fastest run in each mode wins that mode&apos;s <b>{token}</b> prize. Wins are
+            reviewed before payment, then sent to the wallet you entered. Paste a public address
+            only — never a seed phrase.
           </p>
         </div>
       </div>

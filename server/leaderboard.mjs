@@ -5,6 +5,11 @@
  * wins that mode's prize, a prize row is written, and a fresh round
  * starts immediately.
  *
+ * Writing the row is where this file stops. It records an obligation,
+ * not a payment: the prize waits at "awaiting" until an operator
+ * approves it from the CLI, and only that CLI can sign. Nothing in the
+ * web process is able to move a token.
+ *
  * A NOTE ON TRUST: times are reported by the browser that played them.
  * The floors and rate limits below reject the obviously impossible, but
  * a determined player can still post a fabricated time — verifying for
@@ -14,6 +19,7 @@
  * ------------------------------------------------------------------ */
 
 import {
+  PRIZE_STATUS,
   addPrize,
   addScore,
   allTime,
@@ -25,11 +31,16 @@ import {
   settleRound,
   startRound,
   stats,
-  updatePrize,
   upsertPlayer,
-  pendingPrizes,
 } from './db.mjs'
-import { PRIZE_AMOUNTS, TOKEN_SYMBOL, isValidWallet, normaliseWallet, payoutStatus, sendPrize } from './payouts.mjs'
+import {
+  PRIZE_AMOUNTS,
+  TOKEN_SYMBOL,
+  isValidWallet,
+  normaliseWallet,
+  payoutStatus,
+  prizeFor,
+} from './payouts.mjs'
 
 export const MODES = ['beginner', 'intermediate', 'expert']
 
@@ -131,22 +142,7 @@ export function submitScore({ playerId, nick, mode, seconds }) {
  * Settlement
  * ------------------------------------------------------------------ */
 
-async function payIfPossible(prize) {
-  const status = payoutStatus()
-  if (!status.enabled || !prize.wallet || !(prize.amount > 0)) return
-
-  try {
-    const signature = await sendPrize({ wallet: prize.wallet, amount: prize.amount })
-    updatePrize(prize.id, { status: 'sent', signature })
-    console.log(`[prize] paid ${prize.amount} ${TOKEN_SYMBOL} to ${prize.wallet} (${signature})`)
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    updatePrize(prize.id, { status: 'failed', error: message })
-    console.warn(`[prize] payout failed for #${prize.id}: ${message}`)
-  }
-}
-
-export async function settleNow() {
+export function settleNow() {
   const round = currentRound(ROUND_MS)
 
   for (const mode of MODES) {
@@ -155,8 +151,10 @@ export async function settleNow() {
 
     const player = getPlayer(winner.player_id)
     const wallet = player?.wallet ?? null
-    const amount = PRIZE_AMOUNTS[mode] ?? 0
+    const amount = prizeFor(mode)
 
+    // addPrize is a no-op when this round and mode already have a row,
+    // so settling twice cannot create a second obligation.
     const prize = addPrize({
       roundId: round.id,
       mode,
@@ -165,12 +163,17 @@ export async function settleNow() {
       wallet,
       seconds: winner.seconds,
       amount,
-      // No wallet means there is nobody to pay; say so rather than
+      // No wallet means there is nobody to pay. Say so, rather than
       // leaving it looking like a transfer is on its way.
-      status: wallet ? 'pending' : 'unclaimed',
+      status: wallet && amount > 0 ? PRIZE_STATUS.AWAITING : PRIZE_STATUS.UNCLAIMED,
     })
 
-    if (wallet) await payIfPossible(prize)
+    if (prize && prize.status === PRIZE_STATUS.AWAITING) {
+      console.log(
+        `[prize] #${prize.id} ${mode}: ${amount} ${TOKEN_SYMBOL} to ${winner.nick} ` +
+          `(${winner.seconds}s) — awaiting approval`,
+      )
+    }
   }
 
   settleRound(round.id)
@@ -178,23 +181,21 @@ export async function settleNow() {
   push()
 }
 
-/** Retries prizes that were recorded while payouts were switched off. */
-export async function drainPending() {
-  if (!payoutStatus().enabled) return
-  for (const prize of pendingPrizes(10)) {
-    await payIfPossible(prize)
-  }
+/**
+ * The prize queue moves when an operator runs the CLI, so the server
+ * only needs to notice that it changed and tell the browsers.
+ */
+export function refresh() {
   push()
 }
 
 let timer = null
 
 export function startScheduler() {
-  const tick = async () => {
+  const tick = () => {
     try {
       const round = currentRound(ROUND_MS)
-      if (Date.now() >= round.ends_at) await settleNow()
-      else await drainPending()
+      if (Date.now() >= round.ends_at) settleNow()
     } catch (err) {
       console.error('[round] settlement failed:', err)
     }

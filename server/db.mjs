@@ -74,6 +74,51 @@ db.exec(`
 `)
 
 /* ------------------------------------------------------------------ *
+ * Migrations
+ *
+ * The prize table predates the approval queue. Bring an existing file
+ * up to date in place rather than asking an operator to drop a database
+ * that may already hold real payment records.
+ * ------------------------------------------------------------------ */
+
+const prizeColumns = new Set(db.prepare('PRAGMA table_info(prizes)').all().map((c) => c.name))
+
+if (!prizeColumns.has('attempts')) {
+  db.exec('ALTER TABLE prizes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+}
+if (!prizeColumns.has('approved_at')) {
+  db.exec('ALTER TABLE prizes ADD COLUMN approved_at INTEGER')
+}
+if (!prizeColumns.has('updated_at')) {
+  db.exec('ALTER TABLE prizes ADD COLUMN updated_at INTEGER')
+  db.exec('UPDATE prizes SET updated_at = created_at WHERE updated_at IS NULL')
+}
+
+// "pending" used to mean "an automatic payout is on its way". Payment is
+// operator-approved now, so those rows are waiting on a human instead.
+db.exec("UPDATE prizes SET status = 'awaiting' WHERE status = 'pending'")
+
+/*
+ * One prize per mode per round, enforced by the database rather than by
+ * remembering to check. Settlement that throws halfway can then be run
+ * again without paying anybody twice.
+ */
+const duplicatePrizes = db
+  .prepare('SELECT round_id, mode, COUNT(*) AS n FROM prizes GROUP BY round_id, mode HAVING n > 1')
+  .all()
+
+if (duplicatePrizes.length === 0) {
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS prizes_round_mode ON prizes (round_id, mode)')
+} else {
+  // Deleting payment history to satisfy a constraint would be worse than
+  // running without it. Say so loudly and leave the rows alone.
+  console.warn(
+    `[db] ${duplicatePrizes.length} duplicate prize row(s) predate the unique index; ` +
+      'it was not created. Resolve them with: node tools/treasury.mjs prizes',
+  )
+}
+
+/* ------------------------------------------------------------------ *
  * Players
  * ------------------------------------------------------------------ */
 
@@ -190,15 +235,46 @@ export function playerStats(playerId) {
  * Prizes
  * ------------------------------------------------------------------ */
 
+/**
+ * Prize lifecycle. Every transition is one function below, so the set of
+ * legal moves is readable in one place:
+ *
+ *   unclaimed                       winner never entered a wallet
+ *   awaiting  -> approved           an operator released it
+ *             -> rejected           an operator declined it
+ *   approved  -> sending            transaction submitted, signature known
+ *   sending   -> sent               confirmed on chain
+ *             -> approved           never landed; safe to try again
+ *   failed    -> approved           operator retried it
+ */
+export const PRIZE_STATUS = Object.freeze({
+  UNCLAIMED: 'unclaimed',
+  AWAITING: 'awaiting',
+  APPROVED: 'approved',
+  SENDING: 'sending',
+  SENT: 'sent',
+  FAILED: 'failed',
+  REJECTED: 'rejected',
+})
+
 const insertPrizeStmt = db.prepare(`
   INSERT INTO prizes
-    (round_id, mode, player_id, nick, wallet, seconds, amount, status, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (round_id, mode, player_id, nick, wallet, seconds, amount, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (round_id, mode) DO NOTHING
   RETURNING *
 `)
 
+const prizeForRoundStmt = db.prepare('SELECT * FROM prizes WHERE round_id = ? AND mode = ?')
+
+/**
+ * Writes the prize for a round and mode. Returns the existing row if one
+ * is already there — settling the same round twice must never create a
+ * second obligation to pay.
+ */
 export function addPrize(prize) {
-  return insertPrizeStmt.get(
+  const now = Date.now()
+  const created = insertPrizeStmt.get(
     prize.roundId,
     prize.mode,
     prize.playerId,
@@ -207,32 +283,112 @@ export function addPrize(prize) {
     prize.seconds,
     prize.amount,
     prize.status,
-    Date.now(),
+    now,
+    now,
   )
+  return created ?? prizeForRoundStmt.get(prize.roundId, prize.mode) ?? null
 }
 
-const updatePrizeStmt = db.prepare(
-  'UPDATE prizes SET status = ?, signature = ?, error = ?, paid_at = ? WHERE id = ?',
-)
+const getPrizeStmt = db.prepare('SELECT * FROM prizes WHERE id = ?')
 
-export function updatePrize(id, { status, signature = null, error = null }) {
-  updatePrizeStmt.run(status, signature, error, status === 'sent' ? Date.now() : null, id)
+export function getPrize(id) {
+  return getPrizeStmt.get(id) ?? null
 }
 
-const recentPrizesStmt = db.prepare(
-  'SELECT * FROM prizes ORDER BY id DESC LIMIT ?',
-)
+/**
+ * Moves a prize to a new status, but only from one it is allowed to
+ * leave. Returns the updated row, or null when the row had moved on —
+ * which is how two operators running the CLI at once stay honest.
+ */
+const transitionStmt = db.prepare(`
+  UPDATE prizes
+     SET status = ?, updated_at = ?
+   WHERE id = ? AND status IN (SELECT value FROM json_each(?))
+  RETURNING *
+`)
+
+export function transitionPrize(id, from, to) {
+  const allowed = Array.isArray(from) ? from : [from]
+  return transitionStmt.get(to, Date.now(), id, JSON.stringify(allowed)) ?? null
+}
+
+const approveStmt = db.prepare(`
+  UPDATE prizes
+     SET status = 'approved', approved_at = ?, updated_at = ?, error = NULL
+   WHERE id = ? AND status IN ('awaiting', 'failed')
+  RETURNING *
+`)
+
+export function approvePrize(id) {
+  const now = Date.now()
+  return approveStmt.get(now, now, id) ?? null
+}
+
+/**
+ * Records the signature before the transaction is confirmed. A crash
+ * between submitting and confirming then leaves evidence on the row
+ * instead of a prize that looks unpaid and gets sent a second time.
+ */
+const markSendingStmt = db.prepare(`
+  UPDATE prizes
+     SET status = 'sending', signature = ?, attempts = attempts + 1, updated_at = ?, error = NULL
+   WHERE id = ? AND status IN ('approved', 'sending')
+  RETURNING *
+`)
+
+export function markSending(id, signature) {
+  return markSendingStmt.get(signature, Date.now(), id) ?? null
+}
+
+const markSentStmt = db.prepare(`
+  UPDATE prizes
+     SET status = 'sent', signature = COALESCE(?, signature), paid_at = ?, updated_at = ?, error = NULL
+   WHERE id = ? AND status IN ('sending', 'approved')
+  RETURNING *
+`)
+
+export function markSent(id, signature = null) {
+  const now = Date.now()
+  return markSentStmt.get(signature, now, now, id) ?? null
+}
+
+const markFailedStmt = db.prepare(`
+  UPDATE prizes SET status = 'failed', error = ?, updated_at = ? WHERE id = ?
+  RETURNING *
+`)
+
+export function markFailed(id, error) {
+  return markFailedStmt.get(String(error).slice(0, 500), Date.now(), id) ?? null
+}
+
+const recentPrizesStmt = db.prepare('SELECT * FROM prizes ORDER BY id DESC LIMIT ?')
 
 export function recentPrizes(limit = 12) {
   return recentPrizesStmt.all(limit)
 }
 
-const pendingPrizesStmt = db.prepare(
-  "SELECT * FROM prizes WHERE status = 'pending' AND wallet IS NOT NULL ORDER BY id ASC LIMIT ?",
-)
+const prizesByStatusStmt = db.prepare(`
+  SELECT * FROM prizes
+   WHERE status IN (SELECT value FROM json_each(?))
+   ORDER BY id ASC
+   LIMIT ?
+`)
 
-export function pendingPrizes(limit = 20) {
-  return pendingPrizesStmt.all(limit)
+export function prizesByStatus(statuses, limit = 100) {
+  const list = Array.isArray(statuses) ? statuses : [statuses]
+  return prizesByStatusStmt.all(JSON.stringify(list), limit)
+}
+
+/** Totals for the daily ceiling, counted from what actually moved. */
+const paidSinceStmt = db.prepare(`
+  SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n
+    FROM prizes
+   WHERE status IN ('sending', 'sent') AND COALESCE(paid_at, updated_at) > ?
+`)
+
+export function paidSince(since) {
+  const row = paidSinceStmt.get(since)
+  return { total: row?.total ?? 0, count: row?.n ?? 0 }
 }
 
 export function stats() {
