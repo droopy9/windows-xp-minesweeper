@@ -102,6 +102,10 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
   const [refreshKey, setRefreshKey] = useState(0)
   const [showNote, setShowNote] = useState(true)
   const [showTicker, setShowTicker] = useState(true)
+
+  // Only an explicit "no" from the server hides the board. Unknown — an
+  // older server, or none at all — leaves it where it has always been.
+  const prizesOff = useNet((s) => s.prizes) === false
   const [properties, setProperties] = useState<Shortcut | 'desktop' | null>(null)
 
   const coarse = useCoarsePointer()
@@ -168,12 +172,17 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
         ],
       },
       { kind: 'separator' },
-      {
-        kind: 'item',
-        label: showNote ? 'Hide prize leaderboard' : 'Show prize leaderboard',
-        checked: showNote,
-        onSelect: () => setShowNote((v) => !v),
-      },
+      // No point offering to show a board this server is not running.
+      ...(prizesOff
+        ? []
+        : ([
+            {
+              kind: 'item',
+              label: showNote ? 'Hide prize leaderboard' : 'Show prize leaderboard',
+              checked: showNote,
+              onSelect: () => setShowNote((v) => !v),
+            },
+          ] as MenuItem[])),
       {
         kind: 'item',
         label: showTicker ? 'Hide token ticker' : 'Show token ticker',
@@ -183,7 +192,7 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
       { kind: 'separator' },
       { kind: 'item', label: 'Properties', onSelect: () => setProperties('desktop') },
     ],
-    [open, showNote, showTicker, sort],
+    [open, prizesOff, showNote, showTicker, sort],
   )
 
   const iconMenu = useCallback(
@@ -264,7 +273,7 @@ export function Desktop({ onShutDown }: { onShutDown: () => void }) {
 
         {renderIcon(RECYCLE_BIN, true)}
 
-        {showNote ? <Leaderboard onClose={() => setShowNote(false)} /> : null}
+        {showNote && !prizesOff ? <Leaderboard onClose={() => setShowNote(false)} /> : null}
 
         {showTicker ? <Ticker onClose={() => setShowTicker(false)} /> : null}
 

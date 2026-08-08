@@ -28,16 +28,30 @@ import {
   setSolUsdFromRest,
   startPumpLive,
 } from './pumplive.mjs'
-import {
-  MODES,
-  identify,
-  onChange,
-  setWallet,
-  startScheduler,
-  state as leaderboardState,
-  submitScore,
-} from './leaderboard.mjs'
-import { payoutStatus } from './payouts.mjs'
+/* ------------------------------------------------------------------ *
+ * Prizes, when they are switched on
+ *
+ * PRIZES_ENABLED gates the whole prize side: rounds, scores, wallets and
+ * the payout queue. Off by default, so the desktop can go live before
+ * the token exists — the games, the pump.fun browser and chat do not
+ * need any of it.
+ *
+ * The import has to be dynamic rather than merely unused. leaderboard.mjs
+ * reaches db.mjs, which opens a SQLite file at import time; on a
+ * read-only filesystem that throws before a single request is served.
+ * ------------------------------------------------------------------ */
+
+export const PRIZES_ENABLED = process.env.PRIZES_ENABLED === 'true'
+
+const prizes = PRIZES_ENABLED ? await import('./leaderboard.mjs') : null
+const payouts = PRIZES_ENABLED ? await import('./payouts.mjs') : null
+
+/** Null when prizes are off — the browser hides the board on null. */
+const leaderboardState = () => prizes?.state() ?? null
+
+// Vercel serves the built site from its CDN and gives the function a
+// read-only filesystem, so the static branch below is skipped there.
+const SERVE_STATIC = !process.env.VERCEL
 
 const PORT = Number(process.env.PORT ?? 8787)
 const PUMP_API = 'https://frontend-api-v3.pump.fun'
@@ -212,11 +226,13 @@ const server = createServer(async (req, res) => {
   // The socket pushes this live; the endpoint exists for anything that
   // wants a snapshot without opening one.
   if (url.pathname === '/api/leaderboard') {
+    if (!PRIZES_ENABLED) return json(res, 200, { enabled: false })
     return json(res, 200, leaderboardState())
   }
 
   if (url.pathname === '/api/payouts') {
-    return json(res, 200, payoutStatus())
+    if (!PRIZES_ENABLED) return json(res, 200, { enabled: false })
+    return json(res, 200, payouts.payoutStatus())
   }
 
   if (url.pathname === '/api/pump/coins') {
@@ -276,8 +292,8 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { error: 'not found' })
   }
 
-  // Anything else is the built site, when there is one.
-  if (req.method === 'GET' || req.method === 'HEAD') {
+  // Anything else is the built site, when this process is the one serving it.
+  if (SERVE_STATIC && (req.method === 'GET' || req.method === 'HEAD')) {
     const served = await serveStatic(req, res, url.pathname).catch(() => false)
     if (served) return
   }
@@ -363,11 +379,13 @@ wss.on('connection', (ws) => {
       const me = { id: nextId++, nick, playerId, lastSaid: 0 }
       clients.set(ws, me)
 
-      // The same identity backs chat and the leaderboard.
-      const player = playerId ? identify({ playerId, nick }) : null
+      // The same identity backs chat and the leaderboard — but with
+      // prizes off there is no database to record a player in.
+      const player = PRIZES_ENABLED && playerId ? prizes.identify({ playerId, nick }) : null
 
       send(ws, {
         type: 'welcome',
+        prizes: PRIZES_ENABLED,
         you: { id: me.id, nick, playerId, wallet: player?.wallet ?? null },
         users: roster(),
         history,
@@ -397,8 +415,14 @@ wss.on('connection', (ws) => {
       return
     }
 
+    // Both of these are answered even when prizes are off, so the browser
+    // gets a definite "no" rather than a request that never comes back.
     if (msg.type === 'score') {
-      const result = submitScore({
+      if (!PRIZES_ENABLED) {
+        send(ws, { type: 'scoreResult', ok: false, error: 'prizes are not running', mode: msg.mode })
+        return
+      }
+      const result = prizes.submitScore({
         playerId: me.playerId,
         nick: me.nick,
         mode: msg.mode,
@@ -409,7 +433,11 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'wallet') {
-      const result = setWallet({ playerId: me.playerId, nick: me.nick, wallet: msg.wallet })
+      if (!PRIZES_ENABLED) {
+        send(ws, { type: 'walletResult', ok: false, error: 'prizes are not running' })
+        return
+      }
+      const result = prizes.setWallet({ playerId: me.playerId, nick: me.nick, wallet: msg.wallet })
       send(ws, { type: 'walletResult', ...result })
       return
     }
@@ -456,32 +484,50 @@ const heartbeat = setInterval(() => {
 
 wss.on('close', () => clearInterval(heartbeat))
 
-// Leaderboard changes reach every open desktop over the same socket.
-onChange((payload) => broadcast(payload))
-startScheduler()
+if (PRIZES_ENABLED) {
+  // Leaderboard changes reach every open desktop over the same socket.
+  prizes.onChange((payload) => broadcast(payload))
+  prizes.startScheduler()
 
-// The CLI approves and pays in its own process, writing to the same
-// database. Re-broadcast on a slow beat so open desktops see a prize
-// change from "awaiting" to "sent" without a refresh.
-setInterval(() => broadcast({ type: 'leaderboard', state: leaderboardState() }), 15_000)
+  // The CLI approves and pays in its own process, writing to the same
+  // database. Re-broadcast on a slow beat so open desktops see a prize
+  // change from "awaiting" to "sent" without a refresh.
+  setInterval(() => broadcast({ type: 'leaderboard', state: leaderboardState() }), 15_000)
+}
 
 // New mints are pushed straight through to every open browser window.
 startPumpLive((coins) => broadcast({ type: 'pumpLive', coins }))
 
-server.listen(PORT, () => {
-  const payouts = payoutStatus()
-  console.log(`desktop server on http://localhost:${PORT}`)
-  console.log(`  GET  /api/pump/coins?sort=new|top|active&q=`)
-  console.log(`  GET  /api/leaderboard`)
-  console.log(`  WS   /ws`)
-  console.log(`  modes: ${MODES.join(', ')}`)
-  console.log(`  prizes: ${payouts.symbol} ${JSON.stringify(payouts.amounts)}`)
-  console.log(
-    payouts.configured
-      ? `  mint: ${payouts.mint}`
-      : `  mint: not set${payouts.missing.length ? ` (missing ${payouts.missing.join(', ')})` : ''}`,
-  )
-  // Worth saying on every boot: this process cannot sign anything.
-  console.log('  payouts are operator-approved — this server holds no key and sends nothing.')
-  console.log('  review and pay with: node tools/treasury.mjs prizes')
-})
+/*
+ * Vercel imports this module and drives the server itself, so listening
+ * is conditional. Everywhere else — `npm start`, `npm run dev:api` — this
+ * is still the process that owns the port.
+ */
+if (!process.env.VERCEL) {
+  server.listen(PORT, () => {
+    console.log(`desktop server on http://localhost:${PORT}`)
+    console.log(`  GET  /api/pump/coins?sort=new|top|active&q=`)
+    console.log(`  WS   /ws`)
+
+    if (!PRIZES_ENABLED) {
+      console.log('  prizes: off (PRIZES_ENABLED is not "true")')
+      console.log('  no database is opened and no score or wallet is recorded.')
+      return
+    }
+
+    const status = payouts.payoutStatus()
+    console.log(`  GET  /api/leaderboard`)
+    console.log(`  modes: ${prizes.MODES.join(', ')}`)
+    console.log(`  prizes: ${status.symbol} ${JSON.stringify(status.amounts)}`)
+    console.log(
+      status.configured
+        ? `  mint: ${status.mint}`
+        : `  mint: not set${status.missing.length ? ` (missing ${status.missing.join(', ')})` : ''}`,
+    )
+    // Worth saying on every boot: this process cannot sign anything.
+    console.log('  payouts are operator-approved — this server holds no key and sends nothing.')
+    console.log('  review and pay with: node tools/treasury.mjs prizes')
+  })
+}
+
+export default server
