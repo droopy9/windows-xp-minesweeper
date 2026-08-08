@@ -7,3 +7,8 @@ server/data/
 *.tsbuildinfo
 .DS_Store
 .tmpcheck/
+.vercel
+.env*
+# .env.example carries no secrets and is the only record of what the
+# other .env files are supposed to contain.
+!.env.example

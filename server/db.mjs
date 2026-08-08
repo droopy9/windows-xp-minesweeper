@@ -1,234 +1,227 @@
 /* ------------------------------------------------------------------ *
  * Storage
  *
- * node:sqlite ships with Node, so the leaderboard gets a real database
- * with no native build step. Everything a session needs to survive a
- * refresh — players, wallets, scores, rounds and prize records — lives
- * here.
+ * Postgres, reached through the driver seam in sql.mjs: Neon in
+ * production, PGlite everywhere else. Everything a session needs to
+ * survive a refresh — players, wallets, scores, rounds and prize
+ * records — lives here.
+ *
+ * Every export is async. That is the whole cost of leaving SQLite:
+ * node:sqlite is synchronous and no hosted Postgres can be, so the
+ * callers had to follow.
  * ------------------------------------------------------------------ */
 
-import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const DEFAULT_PATH = resolve(fileURLToPath(new URL('./data/desktop.db', import.meta.url)))
-const FILE = process.env.DB_PATH ?? DEFAULT_PATH
-
-mkdirSync(dirname(FILE), { recursive: true })
-
-export const db = new DatabaseSync(FILE)
-
-db.exec('PRAGMA journal_mode = WAL')
-db.exec('PRAGMA foreign_keys = ON')
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS players (
-    id          TEXT PRIMARY KEY,
-    nick        TEXT NOT NULL,
-    wallet      TEXT,
-    created_at  INTEGER NOT NULL,
-    updated_at  INTEGER NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS rounds (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    started_at  INTEGER NOT NULL,
-    ends_at     INTEGER NOT NULL,
-    settled_at  INTEGER
-  );
-
-  CREATE TABLE IF NOT EXISTS scores (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id    INTEGER NOT NULL REFERENCES rounds(id),
-    player_id   TEXT NOT NULL REFERENCES players(id),
-    nick        TEXT NOT NULL,
-    mode        TEXT NOT NULL,
-    seconds     INTEGER NOT NULL,
-    created_at  INTEGER NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS scores_round_mode
-    ON scores (round_id, mode, seconds);
-  CREATE INDEX IF NOT EXISTS scores_player
-    ON scores (player_id, created_at);
-
-  CREATE TABLE IF NOT EXISTS prizes (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id    INTEGER NOT NULL REFERENCES rounds(id),
-    mode        TEXT NOT NULL,
-    player_id   TEXT NOT NULL,
-    nick        TEXT NOT NULL,
-    wallet      TEXT,
-    seconds     INTEGER NOT NULL,
-    amount      REAL NOT NULL,
-    status      TEXT NOT NULL,
-    signature   TEXT,
-    error       TEXT,
-    created_at  INTEGER NOT NULL,
-    paid_at     INTEGER
-  );
-
-  CREATE INDEX IF NOT EXISTS prizes_round ON prizes (round_id);
-  CREATE INDEX IF NOT EXISTS prizes_status ON prizes (status);
-`)
+import { one, query, ready } from './sql.mjs'
+import {
+  FIND_DUPLICATE_PRIZES,
+  MIGRATIONS,
+  PRIZE_UNIQUE_INDEX,
+  SCHEMA,
+} from './schema.mjs'
 
 /* ------------------------------------------------------------------ *
- * Migrations
+ * Row hydration
  *
- * The prize table predates the approval queue. Bring an existing file
- * up to date in place rather than asking an operator to drop a database
- * that may already hold real payment records.
+ * Postgres returns BIGINT and COUNT(*) as strings, because they can
+ * exceed what a JS number holds exactly. None of these columns can —
+ * they are millisecond timestamps and row counts — but left alone a
+ * created_at would arrive as "1754..." and quietly poison arithmetic.
+ * Coerce at the boundary, once, rather than at every call site.
  * ------------------------------------------------------------------ */
 
-const prizeColumns = new Set(db.prepare('PRAGMA table_info(prizes)').all().map((c) => c.name))
+const NUMERIC_COLUMNS = new Set([
+  'id',
+  'round_id',
+  'seconds',
+  'amount',
+  'attempts',
+  'created_at',
+  'updated_at',
+  'approved_at',
+  'paid_at',
+  'started_at',
+  'ends_at',
+  'settled_at',
+  'n',
+  'total',
+  'best',
+  'wins',
+])
 
-if (!prizeColumns.has('attempts')) {
-  db.exec('ALTER TABLE prizes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+function hydrate(row) {
+  if (row === null || row === undefined) return null
+  const out = {}
+  for (const [key, value] of Object.entries(row)) {
+    out[key] = NUMERIC_COLUMNS.has(key) && value !== null ? Number(value) : value
+  }
+  return out
 }
-if (!prizeColumns.has('approved_at')) {
-  db.exec('ALTER TABLE prizes ADD COLUMN approved_at INTEGER')
-}
-if (!prizeColumns.has('updated_at')) {
-  db.exec('ALTER TABLE prizes ADD COLUMN updated_at INTEGER')
-  db.exec('UPDATE prizes SET updated_at = created_at WHERE updated_at IS NULL')
-}
 
-// "pending" used to mean "an automatic payout is on its way". Payment is
-// operator-approved now, so those rows are waiting on a human instead.
-db.exec("UPDATE prizes SET status = 'awaiting' WHERE status = 'pending'")
+const hydrateAll = (rows) => rows.map(hydrate)
 
-/*
- * One prize per mode per round, enforced by the database rather than by
- * remembering to check. Settlement that throws halfway can then be run
- * again without paying anybody twice.
- */
-const duplicatePrizes = db
-  .prepare('SELECT round_id, mode, COUNT(*) AS n FROM prizes GROUP BY round_id, mode HAVING n > 1')
-  .all()
+/* ------------------------------------------------------------------ *
+ * Setup
+ *
+ * Callers do not have to remember to initialise: every export below
+ * awaits this first, and it resolves once however many race for it.
+ * ------------------------------------------------------------------ */
 
-if (duplicatePrizes.length === 0) {
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS prizes_round_mode ON prizes (round_id, mode)')
-} else {
-  // Deleting payment history to satisfy a constraint would be worse than
-  // running without it. Say so loudly and leave the rows alone.
+let setup = null
+
+async function ensureUniquePrizes() {
+  const duplicates = await query(FIND_DUPLICATE_PRIZES)
+
+  if (duplicates.length === 0) {
+    await query(PRIZE_UNIQUE_INDEX)
+    return
+  }
+
+  // Deleting payment history to satisfy a constraint would be worse
+  // than running without it. Say so loudly and leave the rows alone.
   console.warn(
-    `[db] ${duplicatePrizes.length} duplicate prize row(s) predate the unique index; ` +
+    `[db] ${duplicates.length} duplicate prize row(s) predate the unique index; ` +
       'it was not created. Resolve them with: node tools/treasury.mjs prizes',
   )
+}
+
+async function migrate() {
+  await ready()
+  for (const statement of SCHEMA) await query(statement)
+  for (const statement of MIGRATIONS) await query(statement)
+  await ensureUniquePrizes()
+}
+
+export function init() {
+  if (!setup) setup = migrate()
+  return setup
 }
 
 /* ------------------------------------------------------------------ *
  * Players
  * ------------------------------------------------------------------ */
 
-const upsertPlayerStmt = db.prepare(`
-  INSERT INTO players (id, nick, wallet, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT(id) DO UPDATE SET
-    nick = excluded.nick,
-    -- A wallet is only ever set or replaced explicitly; a plain score
-    -- submission must never blank one out.
-    wallet = COALESCE(excluded.wallet, players.wallet),
-    updated_at = excluded.updated_at
-`)
-
-export function upsertPlayer({ id, nick, wallet = null }) {
+export async function upsertPlayer({ id, nick, wallet = null }) {
+  await init()
   const now = Date.now()
-  upsertPlayerStmt.run(id, nick, wallet, now, now)
+  await query(
+    `INSERT INTO players (id, nick, wallet, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (id) DO UPDATE SET
+       nick = EXCLUDED.nick,
+       -- A wallet is only ever set or replaced explicitly; a plain score
+       -- submission must never blank one out.
+       wallet = COALESCE(EXCLUDED.wallet, players.wallet),
+       updated_at = EXCLUDED.updated_at`,
+    [id, nick, wallet, now, now],
+  )
   return getPlayer(id)
 }
 
-const getPlayerStmt = db.prepare('SELECT * FROM players WHERE id = ?')
-
-export function getPlayer(id) {
-  return getPlayerStmt.get(id) ?? null
+export async function getPlayer(id) {
+  await init()
+  return hydrate(await one('SELECT * FROM players WHERE id = $1', [id]))
 }
 
 /* ------------------------------------------------------------------ *
  * Rounds
  * ------------------------------------------------------------------ */
 
-const openRoundStmt = db.prepare(
-  'SELECT * FROM rounds WHERE settled_at IS NULL ORDER BY id DESC LIMIT 1',
-)
-const insertRoundStmt = db.prepare(
-  'INSERT INTO rounds (started_at, ends_at) VALUES (?, ?) RETURNING *',
-)
-const settleRoundStmt = db.prepare('UPDATE rounds SET settled_at = ? WHERE id = ?')
-
-export function currentRound(lengthMs) {
-  const open = openRoundStmt.get()
-  if (open) return open
-  const now = Date.now()
-  return insertRoundStmt.get(now, now + lengthMs)
+export async function currentRound(lengthMs) {
+  await init()
+  const open = await one(
+    'SELECT * FROM rounds WHERE settled_at IS NULL ORDER BY id DESC LIMIT 1',
+  )
+  if (open) return hydrate(open)
+  return startRound(lengthMs)
 }
 
-export function settleRound(id) {
-  settleRoundStmt.run(Date.now(), id)
+export async function settleRound(id) {
+  await init()
+  await query('UPDATE rounds SET settled_at = $1 WHERE id = $2', [Date.now(), id])
 }
 
-export function startRound(lengthMs) {
+export async function startRound(lengthMs) {
+  await init()
   const now = Date.now()
-  return insertRoundStmt.get(now, now + lengthMs)
+  return hydrate(
+    await one('INSERT INTO rounds (started_at, ends_at) VALUES ($1, $2) RETURNING *', [
+      now,
+      now + lengthMs,
+    ]),
+  )
 }
 
 /* ------------------------------------------------------------------ *
  * Scores
  * ------------------------------------------------------------------ */
 
-const insertScoreStmt = db.prepare(`
-  INSERT INTO scores (round_id, player_id, nick, mode, seconds, created_at)
-  VALUES (?, ?, ?, ?, ?, ?)
-`)
-
-export function addScore({ roundId, playerId, nick, mode, seconds }) {
-  insertScoreStmt.run(roundId, playerId, nick, mode, seconds, Date.now())
+export async function addScore({ roundId, playerId, nick, mode, seconds }) {
+  await init()
+  await query(
+    `INSERT INTO scores (round_id, player_id, nick, mode, seconds, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [roundId, playerId, nick, mode, seconds, Date.now()],
+  )
 }
 
 /** Best run per player for a mode in one round, fastest first. */
-const boardStmt = db.prepare(`
-  SELECT player_id, nick, MIN(seconds) AS seconds, MAX(created_at) AS created_at
-  FROM scores
-  WHERE round_id = ? AND mode = ?
-  GROUP BY player_id
-  ORDER BY seconds ASC, created_at ASC
-  LIMIT ?
-`)
-
-export function board(roundId, mode, limit = 10) {
-  return boardStmt.all(roundId, mode, limit)
+export async function board(roundId, mode, limit = 10) {
+  await init()
+  return hydrateAll(
+    await query(
+      // DISTINCT ON keeps one row per player and takes the nick from
+      // their fastest run. SQLite's bare-column GROUP BY picked an
+      // arbitrary one; grouping by nick as well would split a player who
+      // renamed into two entries.
+      `SELECT * FROM (
+         SELECT DISTINCT ON (player_id) player_id, nick, seconds, created_at
+           FROM scores
+          WHERE round_id = $1 AND mode = $2
+          ORDER BY player_id, seconds ASC, created_at ASC
+       ) best
+       ORDER BY seconds ASC, created_at ASC
+       LIMIT $3`,
+      [roundId, mode, limit],
+    ),
+  )
 }
 
 /** All-time best per player per mode, for the standing table. */
-const allTimeStmt = db.prepare(`
-  SELECT player_id, nick, MIN(seconds) AS seconds
-  FROM scores
-  WHERE mode = ?
-  GROUP BY player_id
-  ORDER BY seconds ASC
-  LIMIT ?
-`)
-
-export function allTime(mode, limit = 10) {
-  return allTimeStmt.all(mode, limit)
+export async function allTime(mode, limit = 10) {
+  await init()
+  return hydrateAll(
+    await query(
+      `SELECT * FROM (
+         SELECT DISTINCT ON (player_id) player_id, nick, seconds
+           FROM scores
+          WHERE mode = $1
+          ORDER BY player_id, seconds ASC, created_at ASC
+       ) best
+       ORDER BY seconds ASC
+       LIMIT $2`,
+      [mode, limit],
+    ),
+  )
 }
 
-const recentByPlayerStmt = db.prepare(
-  'SELECT COUNT(*) AS n FROM scores WHERE player_id = ? AND created_at > ?',
-)
-
-export function scoresSince(playerId, since) {
-  return recentByPlayerStmt.get(playerId, since)?.n ?? 0
+export async function scoresSince(playerId, since) {
+  await init()
+  const row = await one(
+    'SELECT COUNT(*) AS n FROM scores WHERE player_id = $1 AND created_at > $2',
+    [playerId, since],
+  )
+  return Number(row?.n ?? 0)
 }
 
-const playerStatsStmt = db.prepare(`
-  SELECT mode, MIN(seconds) AS best, COUNT(*) AS wins
-  FROM scores WHERE player_id = ? GROUP BY mode
-`)
-
-export function playerStats(playerId) {
-  return playerStatsStmt.all(playerId)
+export async function playerStats(playerId) {
+  await init()
+  return hydrateAll(
+    await query(
+      `SELECT mode, MIN(seconds) AS best, COUNT(*) AS wins
+         FROM scores WHERE player_id = $1 GROUP BY mode`,
+      [playerId],
+    ),
+  )
 }
 
 /* ------------------------------------------------------------------ *
@@ -257,42 +250,46 @@ export const PRIZE_STATUS = Object.freeze({
   REJECTED: 'rejected',
 })
 
-const insertPrizeStmt = db.prepare(`
-  INSERT INTO prizes
-    (round_id, mode, player_id, nick, wallet, seconds, amount, status, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT (round_id, mode) DO NOTHING
-  RETURNING *
-`)
-
-const prizeForRoundStmt = db.prepare('SELECT * FROM prizes WHERE round_id = ? AND mode = ?')
-
 /**
  * Writes the prize for a round and mode. Returns the existing row if one
  * is already there — settling the same round twice must never create a
  * second obligation to pay.
  */
-export function addPrize(prize) {
+export async function addPrize(prize) {
+  await init()
   const now = Date.now()
-  const created = insertPrizeStmt.get(
-    prize.roundId,
-    prize.mode,
-    prize.playerId,
-    prize.nick,
-    prize.wallet,
-    prize.seconds,
-    prize.amount,
-    prize.status,
-    now,
-    now,
+  const created = await one(
+    `INSERT INTO prizes
+       (round_id, mode, player_id, nick, wallet, seconds, amount, status, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (round_id, mode) DO NOTHING
+     RETURNING *`,
+    [
+      prize.roundId,
+      prize.mode,
+      prize.playerId,
+      prize.nick,
+      prize.wallet,
+      prize.seconds,
+      prize.amount,
+      prize.status,
+      now,
+      now,
+    ],
   )
-  return created ?? prizeForRoundStmt.get(prize.roundId, prize.mode) ?? null
+  if (created) return hydrate(created)
+
+  return hydrate(
+    await one('SELECT * FROM prizes WHERE round_id = $1 AND mode = $2', [
+      prize.roundId,
+      prize.mode,
+    ]),
+  )
 }
 
-const getPrizeStmt = db.prepare('SELECT * FROM prizes WHERE id = ?')
-
-export function getPrize(id) {
-  return getPrizeStmt.get(id) ?? null
+export async function getPrize(id) {
+  await init()
+  return hydrate(await one('SELECT * FROM prizes WHERE id = $1', [id]))
 }
 
 /**
@@ -300,28 +297,32 @@ export function getPrize(id) {
  * leave. Returns the updated row, or null when the row had moved on —
  * which is how two operators running the CLI at once stay honest.
  */
-const transitionStmt = db.prepare(`
-  UPDATE prizes
-     SET status = ?, updated_at = ?
-   WHERE id = ? AND status IN (SELECT value FROM json_each(?))
-  RETURNING *
-`)
-
-export function transitionPrize(id, from, to) {
+export async function transitionPrize(id, from, to) {
+  await init()
   const allowed = Array.isArray(from) ? from : [from]
-  return transitionStmt.get(to, Date.now(), id, JSON.stringify(allowed)) ?? null
+  return hydrate(
+    await one(
+      `UPDATE prizes
+          SET status = $1, updated_at = $2
+        WHERE id = $3 AND status = ANY($4)
+       RETURNING *`,
+      [to, Date.now(), id, allowed],
+    ),
+  )
 }
 
-const approveStmt = db.prepare(`
-  UPDATE prizes
-     SET status = 'approved', approved_at = ?, updated_at = ?, error = NULL
-   WHERE id = ? AND status IN ('awaiting', 'failed')
-  RETURNING *
-`)
-
-export function approvePrize(id) {
+export async function approvePrize(id) {
+  await init()
   const now = Date.now()
-  return approveStmt.get(now, now, id) ?? null
+  return hydrate(
+    await one(
+      `UPDATE prizes
+          SET status = 'approved', approved_at = $1, updated_at = $2, error = NULL
+        WHERE id = $3 AND status = ANY(ARRAY['awaiting', 'failed'])
+       RETURNING *`,
+      [now, now, id],
+    ),
+  )
 }
 
 /**
@@ -329,72 +330,87 @@ export function approvePrize(id) {
  * between submitting and confirming then leaves evidence on the row
  * instead of a prize that looks unpaid and gets sent a second time.
  */
-const markSendingStmt = db.prepare(`
-  UPDATE prizes
-     SET status = 'sending', signature = ?, attempts = attempts + 1, updated_at = ?, error = NULL
-   WHERE id = ? AND status IN ('approved', 'sending')
-  RETURNING *
-`)
-
-export function markSending(id, signature) {
-  return markSendingStmt.get(signature, Date.now(), id) ?? null
+export async function markSending(id, signature) {
+  await init()
+  return hydrate(
+    await one(
+      `UPDATE prizes
+          SET status = 'sending', signature = $1, attempts = attempts + 1,
+              updated_at = $2, error = NULL
+        WHERE id = $3 AND status = ANY(ARRAY['approved', 'sending'])
+       RETURNING *`,
+      [signature, Date.now(), id],
+    ),
+  )
 }
 
-const markSentStmt = db.prepare(`
-  UPDATE prizes
-     SET status = 'sent', signature = COALESCE(?, signature), paid_at = ?, updated_at = ?, error = NULL
-   WHERE id = ? AND status IN ('sending', 'approved')
-  RETURNING *
-`)
-
-export function markSent(id, signature = null) {
+export async function markSent(id, signature = null) {
+  await init()
   const now = Date.now()
-  return markSentStmt.get(signature, now, now, id) ?? null
+  return hydrate(
+    await one(
+      `UPDATE prizes
+          SET status = 'sent', signature = COALESCE($1, signature),
+              paid_at = $2, updated_at = $3, error = NULL
+        WHERE id = $4 AND status = ANY(ARRAY['sending', 'approved'])
+       RETURNING *`,
+      [signature, now, now, id],
+    ),
+  )
 }
 
-const markFailedStmt = db.prepare(`
-  UPDATE prizes SET status = 'failed', error = ?, updated_at = ? WHERE id = ?
-  RETURNING *
-`)
-
-export function markFailed(id, error) {
-  return markFailedStmt.get(String(error).slice(0, 500), Date.now(), id) ?? null
+export async function markFailed(id, error) {
+  await init()
+  return hydrate(
+    await one(
+      `UPDATE prizes SET status = 'failed', error = $1, updated_at = $2
+        WHERE id = $3
+       RETURNING *`,
+      [String(error).slice(0, 500), Date.now(), id],
+    ),
+  )
 }
 
-const recentPrizesStmt = db.prepare('SELECT * FROM prizes ORDER BY id DESC LIMIT ?')
-
-export function recentPrizes(limit = 12) {
-  return recentPrizesStmt.all(limit)
+export async function recentPrizes(limit = 12) {
+  await init()
+  return hydrateAll(await query('SELECT * FROM prizes ORDER BY id DESC LIMIT $1', [limit]))
 }
 
-const prizesByStatusStmt = db.prepare(`
-  SELECT * FROM prizes
-   WHERE status IN (SELECT value FROM json_each(?))
-   ORDER BY id ASC
-   LIMIT ?
-`)
-
-export function prizesByStatus(statuses, limit = 100) {
+export async function prizesByStatus(statuses, limit = 100) {
+  await init()
   const list = Array.isArray(statuses) ? statuses : [statuses]
-  return prizesByStatusStmt.all(JSON.stringify(list), limit)
+  return hydrateAll(
+    await query(
+      'SELECT * FROM prizes WHERE status = ANY($1) ORDER BY id ASC LIMIT $2',
+      [list, limit],
+    ),
+  )
 }
 
 /** Totals for the daily ceiling, counted from what actually moved. */
-const paidSinceStmt = db.prepare(`
-  SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n
-    FROM prizes
-   WHERE status IN ('sending', 'sent') AND COALESCE(paid_at, updated_at) > ?
-`)
-
-export function paidSince(since) {
-  const row = paidSinceStmt.get(since)
-  return { total: row?.total ?? 0, count: row?.n ?? 0 }
+export async function paidSince(since) {
+  await init()
+  const row = await one(
+    `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n
+       FROM prizes
+      WHERE status = ANY(ARRAY['sending', 'sent'])
+        AND COALESCE(paid_at, updated_at) > $1`,
+    [since],
+  )
+  return { total: Number(row?.total ?? 0), count: Number(row?.n ?? 0) }
 }
 
-export function stats() {
-  const players = db.prepare('SELECT COUNT(*) AS n FROM players').get()?.n ?? 0
-  const games = db.prepare('SELECT COUNT(*) AS n FROM scores').get()?.n ?? 0
-  const wallets =
-    db.prepare('SELECT COUNT(*) AS n FROM players WHERE wallet IS NOT NULL').get()?.n ?? 0
-  return { players, games, wallets }
+export async function stats() {
+  await init()
+  const row = await one(`
+    SELECT
+      (SELECT COUNT(*) FROM players)                          AS players,
+      (SELECT COUNT(*) FROM scores)                           AS games,
+      (SELECT COUNT(*) FROM players WHERE wallet IS NOT NULL) AS wallets
+  `)
+  return {
+    players: Number(row?.players ?? 0),
+    games: Number(row?.games ?? 0),
+    wallets: Number(row?.wallets ?? 0),
+  }
 }
