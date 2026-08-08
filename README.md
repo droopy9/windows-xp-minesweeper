@@ -169,22 +169,38 @@ Run `inspect` on the mint before wiring it up; it answers payable or not in one 
 
 ## Deploying
 
-You do **not** need Supabase, Postgres or any external service — but the host matters.
+The desktop, the games, the pump.fun browser and chat need no database. The **prize side**
+does, and that is the only part that constrains where this can run.
 
-The app needs two things a static host cannot give it: **a long-lived WebSocket** and **a
-writable disk** for `server/data/desktop.db`. That rules out Vercel/Netlify-style serverless
-functions and any platform that resets the filesystem between deploys.
+`PRIZES_ENABLED` decides which of those two applications you are deploying. Unless it is
+exactly `"true"`, the server opens no database, records no score or wallet, answers
+`/api/leaderboard` and `/api/payouts` with `{ "enabled": false }`, and the browser hides the
+board. That is the mode the live site runs in until the token exists.
 
-- **A single small VM or container with a persistent volume is all it takes** — Fly.io with a
-  volume, Railway, Render with a disk, or any $5 VPS. `bun run build && bun run start` serves
-  the page, the pump.fun proxy and the socket from one process on one port. SQLite is a
-  genuinely good fit at this scale.
-- **You would need a hosted database** (Supabase, Neon, …) only if you run **more than one
-  instance**. Two processes cannot share a SQLite file or an in-memory chat roster, so
-  you would also need a shared pub/sub for the socket. That is a real rewrite, and not worth
-  doing until traffic actually demands it.
+### Without prizes — anywhere, including Vercel
 
-Back up `server/data/desktop.db` if the standings matter to you.
+`vercel deploy --prod` and nothing else. `vercel.json` sends `/api/*` and `/ws` to
+`api/index.mjs`, which hands Vercel the same `node:http` server with the WebSocket already
+attached; the built site is served from the CDN. Vercel Functions have supported WebSockets
+since Fluid Compute, so chat works — this is tested, not assumed.
+
+One caveat while prizes are off: the chat roster and history live in one function instance's
+memory. At low traffic that is a single instance and behaves correctly, but under enough load
+two instances would each hold their own lobby. Shared state is what fixes it properly.
+
+### With prizes — a host with a writable disk
+
+`server/data/desktop.db` is a real file, so this wants a VM or container with a persistent
+volume: Fly.io with a volume, Railway, Render with a disk, or any $5 VPS.
+`bun run build && bun run start` serves the page, the proxy and the socket from one process on
+one port, and SQLite is a genuinely good fit at that scale. Back up the file if the standings
+matter to you.
+
+Running prizes on serverless means replacing SQLite with a hosted Postgres **and** moving the
+chat roster to a shared pub/sub — two processes can share neither a SQLite file nor an
+in-memory roster. That is a real port, not a config change.
+
+Whichever you pick, `tools/` stays on your machine. The host never sees `TREASURY_SECRET_KEY`.
 
 ## Why there is a server
 
