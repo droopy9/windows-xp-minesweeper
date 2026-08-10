@@ -110,6 +110,19 @@ describe('prize records', () => {
     for (let i = 0; i < 40; i++) await db.startRound(600_000)
   })
 
+  it('gives a player back the id it was given, not a number', async () => {
+    // The browser generates this, so it is a uuid and not a counter.
+    // Coercing it — every other table's id *is* a number — turns it into
+    // NaN, which Postgres then refuses as a foreign key.
+    const id = 'a3f9c1e2-7b44-4d0a-9e11-5c8d2f6b0a73'
+    const written = await db.upsertPlayer({ id, nick: 'texty' })
+    assert.equal(written.id, id, 'the player id came back mangled')
+
+    const read = await db.getPlayer(id)
+    assert.equal(read.id, id)
+    assert.equal(typeof read.created_at, 'number', 'a timestamp was left as a string')
+  })
+
   it('writes one prize per round and mode, however often settlement runs', async () => {
     const first = await newPrize()
     const again = await db.addPrize({

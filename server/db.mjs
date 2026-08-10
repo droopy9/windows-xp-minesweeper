@@ -30,7 +30,6 @@ import {
  * ------------------------------------------------------------------ */
 
 const NUMERIC_COLUMNS = new Set([
-  'id',
   'round_id',
   'seconds',
   'amount',
@@ -48,16 +47,25 @@ const NUMERIC_COLUMNS = new Set([
   'wins',
 ])
 
-function hydrate(row) {
+/*
+ * `id` is not in the set above, because it is only a number in three of
+ * the four tables. Rounds, scores and prizes number theirs; a player's
+ * id is the random string the browser generated for itself, and
+ * Number()ing that gives NaN — which Postgres then rejects as a foreign
+ * key, if you are lucky, and silently stores if you are not.
+ */
+const WITH_NUMERIC_ID = new Set([...NUMERIC_COLUMNS, 'id'])
+
+function hydrate(row, columns = WITH_NUMERIC_ID) {
   if (row === null || row === undefined) return null
   const out = {}
   for (const [key, value] of Object.entries(row)) {
-    out[key] = NUMERIC_COLUMNS.has(key) && value !== null ? Number(value) : value
+    out[key] = columns.has(key) && value !== null ? Number(value) : value
   }
   return out
 }
 
-const hydrateAll = (rows) => rows.map(hydrate)
+const hydrateAll = (rows, columns) => rows.map((row) => hydrate(row, columns))
 
 /* ------------------------------------------------------------------ *
  * Setup
@@ -119,7 +127,8 @@ export async function upsertPlayer({ id, nick, wallet = null }) {
 
 export async function getPlayer(id) {
   await init()
-  return hydrate(await one('SELECT * FROM players WHERE id = $1', [id]))
+  // NUMERIC_COLUMNS, not the default: a player's id is text.
+  return hydrate(await one('SELECT * FROM players WHERE id = $1', [id]), NUMERIC_COLUMNS)
 }
 
 /* ------------------------------------------------------------------ *
