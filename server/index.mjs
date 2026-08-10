@@ -16,12 +16,14 @@
  * ------------------------------------------------------------------ */
 
 import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { allowImage, isAllowedImage, thumbnail } from './images.mjs'
+import { POLL_MS, SHARED as LOBBY_SHARED, createLobby } from './lobby.mjs'
 import {
   getLive,
   liveStatus,
@@ -52,6 +54,10 @@ const leaderboardState = async () => (prizes ? prizes.state() : null)
 // Vercel serves the built site from its CDN and gives the function a
 // read-only filesystem, so the static branch below is skipped there.
 const SERVE_STATIC = !process.env.VERCEL
+
+// Whether this process can hold a socket open to pumpportal. See the
+// live feed section at the foot of this file.
+const PUMP_LIVE = !process.env.VERCEL
 
 const PORT = Number(process.env.PORT ?? 8787)
 const PUMP_API = 'https://frontend-api-v3.pump.fun'
@@ -313,12 +319,26 @@ const wss = new WebSocketServer({ server, path: '/ws' })
 
 /** ws -> { id, nick, lastSaid } */
 const clients = new Map()
-const history = []
 const HISTORY_MAX = 60
 const MAX_TEXT = 400
 const MIN_GAP_MS = 350
 
+/*
+ * Who this process is. Client ids are only unique within an instance —
+ * every one of them starts counting at 1 — so the id the browser sees
+ * is prefixed with this. Two people on two instances then cannot look
+ * like the same person to a third.
+ */
+const INSTANCE_ID = randomUUID().slice(0, 8)
+const lobby = createLobby({ instanceId: INSTANCE_ID, historyMax: HISTORY_MAX })
+
 let nextId = 1
+
+/** Everyone on the *other* instances, refreshed by the poller below. */
+let remoteUsers = []
+
+/** Where this instance has read up to in the shared log. */
+let cursor = null
 
 /** Strips control characters and collapses runaway whitespace. */
 function clean(value, max) {
@@ -331,7 +351,9 @@ function clean(value, max) {
 
 function uniqueNick(wanted) {
   const base = clean(wanted, 20) || 'Guest'
-  const taken = new Set([...clients.values()].map((c) => c.nick.toLowerCase()))
+  // Checked against the whole lobby, not just this instance — otherwise
+  // two instances would each happily hand out the same name.
+  const taken = new Set(roster().map((u) => u.nick.toLowerCase()))
   if (!taken.has(base.toLowerCase())) return base
   for (let n = 2; n < 1000; n++) {
     const candidate = `${base}${n}`
@@ -340,10 +362,20 @@ function uniqueNick(wanted) {
   return `${base}${Date.now() % 1000}`
 }
 
+/** This instance's clients, in the shape the browser and Redis both take. */
+function localUsers() {
+  return [...clients.values()].map((c) => ({ id: c.id, nick: c.nick }))
+}
+
 function roster() {
-  return [...clients.values()]
-    .map((c) => ({ id: c.id, nick: c.nick }))
-    .sort((a, b) => a.nick.localeCompare(b.nick))
+  const seen = new Set()
+  const all = []
+  for (const user of [...localUsers(), ...remoteUsers]) {
+    if (seen.has(user.id)) continue
+    seen.add(user.id)
+    all.push(user)
+  }
+  return all.sort((a, b) => a.nick.localeCompare(b.nick))
 }
 
 function broadcast(payload, except) {
@@ -354,9 +386,22 @@ function broadcast(payload, except) {
   }
 }
 
-function record(entry) {
-  history.push(entry)
-  if (history.length > HISTORY_MAX) history.shift()
+/**
+ * Writes an entry to the lobby and shows it to this instance's clients
+ * straight away. The poller relays it to the others, and skips what this
+ * instance wrote so nobody sees it twice.
+ *
+ * Reaching the lobby can fail. A chat message that did not reach Redis
+ * is still worth showing to the people already here, so the send happens
+ * either way and the failure is only logged.
+ */
+async function record(entry, { except } = {}) {
+  try {
+    await lobby.publish(entry)
+  } catch (err) {
+    console.error('[lobby] could not publish an entry:', err)
+  }
+  broadcast(entry, except)
 }
 
 function send(ws, payload) {
@@ -382,7 +427,7 @@ wss.on('connection', (ws) => {
       joined = true
       const nick = uniqueNick(msg.nick)
       const playerId = typeof msg.playerId === 'string' ? msg.playerId : null
-      const me = { id: nextId++, nick, playerId, lastSaid: 0 }
+      const me = { id: `${INSTANCE_ID}-${nextId++}`, nick, playerId, lastSaid: 0 }
       clients.set(ws, me)
 
       // The same identity backs chat and the leaderboard — but with
@@ -402,9 +447,29 @@ wss.on('connection', (ws) => {
         }
       }
 
+      // A lobby that cannot be read is still a lobby worth joining, so
+      // an empty backlog is better here than a failed connection.
+      let history = []
+      try {
+        history = await lobby.recent(HISTORY_MAX)
+
+        // Anchor the relay to where history ended, the first time anyone
+        // joins this instance. Taking "now" instead would drop whatever
+        // landed between the two reads; anchoring here means the poll
+        // picks up exactly what the backlog did not already contain.
+        if (cursor === null) cursor = history.at(-1)?.seq ?? (await lobby.cursorNow())
+      } catch (err) {
+        console.error('[lobby] could not read history for a joining client:', err)
+      }
+
+      history = history.map(({ seq, origin, ...entry }) => entry)
+
       send(ws, {
         type: 'welcome',
         prizes: PRIZES_ENABLED,
+        // Whether new mints will arrive over this socket, or whether the
+        // browser's own poll is the only thing keeping the board fresh.
+        pumpFeed: PUMP_LIVE ? 'socket' : 'poll',
         you: { id: me.id, nick, playerId, wallet: player?.wallet ?? null },
         users: roster(),
         history,
@@ -412,9 +477,9 @@ wss.on('connection', (ws) => {
       })
 
       const entry = { type: 'system', text: `${nick} has joined the chat.`, ts: Date.now() }
-      record(entry)
-      broadcast(entry, ws)
+      await record(entry, { except: ws })
       broadcast({ type: 'users', users: roster() })
+      await announcePresence()
       return
     }
 
@@ -429,8 +494,7 @@ wss.on('connection', (ws) => {
       me.lastSaid = now
 
       const entry = { type: 'msg', id: me.id, nick: me.nick, text, ts: now }
-      record(entry)
-      broadcast(entry)
+      await record(entry)
       return
     }
 
@@ -489,21 +553,21 @@ wss.on('connection', (ws) => {
         ts: Date.now(),
       }
       me.nick = wanted
-      record(entry)
-      broadcast(entry)
+      await record(entry)
       broadcast({ type: 'users', users: roster() })
       send(ws, { type: 'you', you: { id: me.id, nick: me.nick } })
+      await announcePresence()
     }
   })
 
-  ws.on('close', () => {
+  ws.on('close', async () => {
     const me = clients.get(ws)
     clients.delete(ws)
     if (!me) return
     const entry = { type: 'system', text: `${me.nick} has left the chat.`, ts: Date.now() }
-    record(entry)
-    broadcast(entry)
+    await record(entry)
     broadcast({ type: 'users', users: roster() })
+    await announcePresence()
   })
 
   ws.on('error', () => ws.close())
@@ -521,6 +585,68 @@ const heartbeat = setInterval(() => {
 }, 30_000)
 
 wss.on('close', () => clearInterval(heartbeat))
+
+/* ------------------------------------------------------------------ *
+ * Keeping instances in step
+ *
+ * Only relevant when the lobby is shared. On one process the poll finds
+ * nothing and the presence write goes to a local variable, so the loop
+ * below costs a timer and nothing else.
+ * ------------------------------------------------------------------ */
+
+async function announcePresence() {
+  try {
+    await lobby.presence(localUsers())
+  } catch (err) {
+    console.error('[lobby] could not publish presence:', err)
+  }
+}
+
+let polling = false
+
+/**
+ * Relays what the other instances wrote, and notices who they have.
+ *
+ * Runs only while somebody is connected here: an instance with no
+ * clients has nobody to relay to, and an idle deployment should not be
+ * spending a Redis command a second to discover that.
+ */
+async function pollLobby() {
+  if (polling || clients.size === 0) return
+  polling = true
+  try {
+    const { entries, cursor: next } = await lobby.since(cursor)
+    cursor = next
+
+    for (const entry of entries) {
+      // Written here, so the people here have already seen it.
+      if (entry.origin === INSTANCE_ID) continue
+      const { seq, origin, ...payload } = entry
+      broadcast(payload)
+    }
+
+    const before = remoteUsers
+    remoteUsers = (await lobby.roster()).filter((u) => !u.id.startsWith(`${INSTANCE_ID}-`))
+
+    // Only worth telling the browsers when it actually changed.
+    const changed =
+      before.length !== remoteUsers.length ||
+      before.some((u, i) => u.id !== remoteUsers[i]?.id || u.nick !== remoteUsers[i]?.nick)
+    if (changed) broadcast({ type: 'users', users: roster() })
+  } catch (err) {
+    console.error('[lobby] poll failed:', err)
+  } finally {
+    polling = false
+  }
+}
+
+if (LOBBY_SHARED) {
+  setInterval(pollLobby, POLL_MS)
+  // Presence expires, so it has to be renewed well inside its own TTL.
+  setInterval(() => {
+    if (clients.size > 0) announcePresence()
+  }, 15_000)
+}
 
 if (PRIZES_ENABLED) {
   // Leaderboard changes reach every open desktop over the same socket.
@@ -543,8 +669,26 @@ if (PRIZES_ENABLED) {
   }, 15_000)
 }
 
-// New mints are pushed straight through to every open browser window.
-startPumpLive((coins) => broadcast({ type: 'pumpLive', coins }))
+/* ------------------------------------------------------------------ *
+ * The live mint feed
+ *
+ * A socket held open to pumpportal, which is a thing a long-lived
+ * process can do and a Vercel function cannot: instances are frozen
+ * between requests and replaced without notice, so the connection would
+ * churn rather than stay up, and only the instance holding it could push
+ * anything anyway.
+ *
+ * Off there, then. The browser keeps polling /api/pump/coins on its own
+ * and the proxy behind it is live either way, so the board still fills
+ * and stays current — what is lost is the green NEW outline on a coin
+ * that landed seconds ago. That is the whole cost, and it is worth more
+ * than a socket that reconnects in a loop.
+ * ------------------------------------------------------------------ */
+
+if (PUMP_LIVE) {
+  // New mints are pushed straight through to every open browser window.
+  startPumpLive((coins) => broadcast({ type: 'pumpLive', coins }))
+}
 
 /*
  * Vercel imports this module and drives the server itself, so listening

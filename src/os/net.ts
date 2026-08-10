@@ -18,13 +18,18 @@ export const MODE_LABEL: Record<Mode, string> = {
   expert: 'Expert',
 }
 
+/**
+ * The id is a string rather than a counter because the lobby may be
+ * shared between several server instances, each numbering its own
+ * clients from one. It is only ever compared and used as a key.
+ */
 export interface ChatUser {
-  id: number
+  id: string
   nick: string
 }
 
 export type ChatEntry =
-  | { type: 'msg'; id: number; nick: string; text: string; ts: number }
+  | { type: 'msg'; id: string; nick: string; text: string; ts: number }
   | { type: 'system'; text: string; ts: number }
 
 export interface BoardRow {
@@ -86,7 +91,7 @@ export interface LeaderboardState {
 }
 
 export interface Me {
-  id: number
+  id: string
   nick: string
   playerId: string
   wallet: string | null
@@ -160,6 +165,13 @@ interface NetState {
    * it always did; only an explicit `false` hides it.
    */
   prizes: boolean | null
+  /**
+   * How new mints reach the page. 'socket' means the server holds a feed
+   * open and pushes them; 'poll' means it cannot — a serverless function
+   * gets frozen between requests — and the browser's own refresh is what
+   * keeps the board current. null until the server has said.
+   */
+  pumpFeed: 'socket' | 'poll' | null
   walletError: string | null
   walletPending: boolean
   scoreNotice: string | null
@@ -208,6 +220,7 @@ export const useNet = create<NetState>((set, get) => ({
   chat: [],
   leaderboard: null,
   prizes: null,
+  pumpFeed: null,
   walletError: null,
   walletPending: false,
   scoreNotice: null,
@@ -296,6 +309,7 @@ export function connectDesktop(): void {
             chat: (msg.history as ChatEntry[]) ?? [],
             leaderboard: (msg.leaderboard as LeaderboardState) ?? null,
             prizes: msg.prizes === undefined ? null : msg.prizes === true,
+            pumpFeed: msg.pumpFeed === 'poll' ? 'poll' : msg.pumpFeed === 'socket' ? 'socket' : null,
           })
           break
         }

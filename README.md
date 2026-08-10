@@ -17,7 +17,7 @@ back end. Vite proxies `/api` and `/ws` to it, so you only ever open the Vite UR
 bun run build && bun run start   # one process, one origin, on :8787
 bun run typecheck
 bun run music                    # re-render the Winamp tracks
-bun run test                     # treasury and payout-safety tests
+bun run test                     # payouts, the prize state machine, the shared lobby
 ```
 
 Deep link straight to an app with `?app=minesweeper` (`?app=browser`, `?app=icq`,
@@ -70,9 +70,9 @@ and a field to enter a Solana address. Finish a game
 and your time posts automatically; when the clock hits zero the fastest run in each mode wins
 that mode's prize and a new round starts.
 
-Scores, players, wallets, rounds and prize records live in SQLite (`node:sqlite`, no native
-build) at `server/data/desktop.db`, so standings survive a restart and are shared across every
-visitor.
+Scores, players, wallets, rounds and prize records live in Postgres, so standings survive a
+restart and are shared across every visitor — and across every server, which is what lets the
+prize side run somewhere with no disk of its own.
 
 ### How payment works
 
@@ -177,28 +177,40 @@ exactly `"true"`, the server opens no database, records no score or wallet, answ
 `/api/leaderboard` and `/api/payouts` with `{ "enabled": false }`, and the browser hides the
 board. That is the mode the live site runs in until the token exists.
 
-### Without prizes — anywhere, including Vercel
+### One process, one box
+
+`bun run build && bun run start` serves the page, the proxy and the socket from one port.
+Point `DATABASE_URL` at any Postgres and the prize side works; leave the lobby unconfigured
+and it stays in memory, which is correct when there is only one of you.
+
+### Vercel
 
 `vercel deploy --prod` and nothing else. `vercel.json` sends `/api/*` and `/ws` to
 `api/index.mjs`, which hands Vercel the same `node:http` server with the WebSocket already
 attached; the built site is served from the CDN. Vercel Functions have supported WebSockets
 since Fluid Compute, so chat works — this is tested, not assumed.
 
-One caveat while prizes are off: the chat roster and history live in one function instance's
-memory. At low traffic that is a single instance and behaves correctly, but under enough load
-two instances would each hold their own lobby. Shared state is what fixes it properly.
+Serverless means *several* servers, and three things in here assumed there was only one:
 
-### With prizes — a host with a writable disk
+| | on one process | on many |
+|---|---|---|
+| scores, prizes | a SQLite file | Postgres — `DATABASE_URL` |
+| chat roster and history | a Map and an array | Redis — `KV_REST_API_URL` + `KV_REST_API_TOKEN` |
+| new pump.fun mints | a socket held open | the browser's own poll |
 
-`server/data/desktop.db` is a real file, so this wants a VM or container with a persistent
-volume: Fly.io with a volume, Railway, Render with a disk, or any $5 VPS.
-`bun run build && bun run start` serves the page, the proxy and the socket from one process on
-one port, and SQLite is a genuinely good fit at that scale. Back up the file if the standings
-matter to you.
+The first two are seams, and each falls back to the single-process behaviour when its
+environment variable is absent — so the same build runs both ways and a missing variable
+degrades rather than crashes.
 
-Running prizes on serverless means replacing SQLite with a hosted Postgres **and** moving the
-chat roster to a shared pub/sub — two processes can share neither a SQLite file nor an
-in-memory roster. That is a real port, not a config change.
+**The lobby polls rather than subscribes.** A Redis `SUBSCRIBE` is a connection held open, and
+a function frozen between requests cannot hold one; reading a short sorted set once a second
+is what survives being frozen. An instance with nobody connected polls nothing. The cost is
+that a message reaches the sender's own instance at once and everyone else within a second.
+
+**The live mint feed is off on Vercel.** Holding a socket to pumpportal needs a process that
+stays awake, and only the instance holding it could push anything anyway. The board still
+fills and stays current through the REST proxy — what is lost is the green `NEW` outline on a
+coin that landed seconds ago, and the lamp beside the wordmark says so.
 
 Whichever you pick, `tools/` stays on your machine. The host never sees `TREASURY_SECRET_KEY`.
 
@@ -252,7 +264,10 @@ server/
 ├── index.mjs      HTTP + WebSocket: routing, chat relay, static serving
 ├── images.mjs     coin thumbnail proxy — allow-list, resize, cache
 ├── pumplive.mjs   live mint feed over a socket to pumpportal
-├── db.mjs         SQLite schema and queries
+├── db.mjs         the queries — players, rounds, scores, prizes
+├── schema.mjs     tables and migrations, one statement each
+├── sql.mjs        the driver seam: Neon over HTTP, PGlite everywhere else
+├── lobby.mjs      the lobby seam: in memory alone, Redis when shared
 ├── leaderboard.mjs  rounds, score validation, settlement (records, never pays)
 └── payouts.mjs    prize config and wallet validation — holds no key, cannot sign
 tools/
@@ -260,7 +275,9 @@ tools/
 ├── chain.mjs      the only module that can sign — deliberately outside server/
 ├── queue.mjs      when a prize may be sent, and when it must not be
 └── make-music.mjs the chiptune renderer
-test/treasury.test.mjs  amounts, the prize state machine, the double-pay guard
+test/
+├── treasury.test.mjs  amounts, the prize state machine, the double-pay guard
+└── lobby.test.mjs     two instances over a fake Redis, relaying to each other
 src/
 ├── os/            store.ts (zustand window manager), net.ts (shared socket),
 │                  Window, Desktop, Taskbar, StartMenu, Menu, Dialog,

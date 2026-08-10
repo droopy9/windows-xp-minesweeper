@@ -67,6 +67,7 @@ export function Browser() {
 
   const pumpLive = useNet((s) => s.pumpLive)
   const netStatus = useNet((s) => s.status)
+  const pumpFeed = useNet((s) => s.pumpFeed)
 
   /**
    * The socket delivers new mints faster than the poll does, so on the
@@ -229,11 +230,13 @@ export function Browser() {
               pump<span>.fun</span>
               <span
                 className="pump__live"
-                data-on={netStatus === 'online'}
+                data-on={netStatus === 'online' && pumpFeed !== 'poll'}
                 title={
-                  netStatus === 'online'
-                    ? 'Live feed connected — new mints arrive over the socket'
-                    : 'Live feed offline, falling back to polling'
+                  netStatus !== 'online'
+                    ? 'Live feed offline, falling back to polling'
+                    : pumpFeed === 'poll'
+                      ? 'This server cannot hold the mint feed open — the board refreshes on a poll instead'
+                      : 'Live feed connected — new mints arrive over the socket'
                 }
               >
                 <i />
