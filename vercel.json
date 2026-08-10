@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/index.mjs": {
+      "maxDuration": 300
+    }
+  },
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "www.nostalgicxp.xyz" }],
+      "destination": "https://nostalgicxp.xyz/",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.nostalgicxp.xyz" }],
+      "destination": "https://nostalgicxp.xyz/:path*",
+      "permanent": true
+    }
+  ],
+  "rewrites": [
+    { "source": "/ws", "destination": "/api/index" },
+    { "source": "/api/pump/:path*", "destination": "/api/index" },
+    { "source": "/api/health", "destination": "/api/index" },
+    { "source": "/api/leaderboard", "destination": "/api/index" },
+    { "source": "/api/payouts", "destination": "/api/index" }
+  ]
+}

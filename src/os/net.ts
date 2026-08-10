@@ -152,6 +152,14 @@ interface NetState {
   users: ChatUser[]
   chat: ChatEntry[]
   leaderboard: LeaderboardState | null
+  /**
+   * Whether the server is running the prize side at all.
+   *
+   * null means it has not said — an old server, or no server. The board
+   * stays visible in that case, so a purely static deploy looks the way
+   * it always did; only an explicit `false` hides it.
+   */
+  prizes: boolean | null
   walletError: string | null
   walletPending: boolean
   scoreNotice: string | null
@@ -199,6 +207,7 @@ export const useNet = create<NetState>((set, get) => ({
   users: [],
   chat: [],
   leaderboard: null,
+  prizes: null,
   walletError: null,
   walletPending: false,
   scoreNotice: null,
@@ -286,6 +295,7 @@ export function connectDesktop(): void {
             users: (msg.users as ChatUser[]) ?? [],
             chat: (msg.history as ChatEntry[]) ?? [],
             leaderboard: (msg.leaderboard as LeaderboardState) ?? null,
+            prizes: msg.prizes === undefined ? null : msg.prizes === true,
           })
           break
         }
