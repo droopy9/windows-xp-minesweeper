@@ -47,7 +47,7 @@ const prizes = PRIZES_ENABLED ? await import('./leaderboard.mjs') : null
 const payouts = PRIZES_ENABLED ? await import('./payouts.mjs') : null
 
 /** Null when prizes are off — the browser hides the board on null. */
-const leaderboardState = () => prizes?.state() ?? null
+const leaderboardState = async () => (prizes ? prizes.state() : null)
 
 // Vercel serves the built site from its CDN and gives the function a
 // read-only filesystem, so the static branch below is skipped there.
@@ -227,7 +227,11 @@ const server = createServer(async (req, res) => {
   // wants a snapshot without opening one.
   if (url.pathname === '/api/leaderboard') {
     if (!PRIZES_ENABLED) return json(res, 200, { enabled: false })
-    return json(res, 200, leaderboardState())
+    try {
+      return json(res, 200, await leaderboardState())
+    } catch (err) {
+      return json(res, 503, { error: String(err instanceof Error ? err.message : err) })
+    }
   }
 
   if (url.pathname === '/api/payouts') {
@@ -362,7 +366,7 @@ function send(ws, payload) {
 wss.on('connection', (ws) => {
   let joined = false
 
-  ws.on('message', (raw) => {
+  ws.on('message', async (raw) => {
     let msg
     try {
       msg = JSON.parse(String(raw))
@@ -373,6 +377,8 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'hello') {
       if (joined) return
+      // Set before the first await, so a second hello arriving while the
+      // database is being read still finds this one in progress.
       joined = true
       const nick = uniqueNick(msg.nick)
       const playerId = typeof msg.playerId === 'string' ? msg.playerId : null
@@ -381,7 +387,20 @@ wss.on('connection', (ws) => {
 
       // The same identity backs chat and the leaderboard — but with
       // prizes off there is no database to record a player in.
-      const player = PRIZES_ENABLED && playerId ? prizes.identify({ playerId, nick }) : null
+      //
+      // Chat does not depend on that database being reachable either. If
+      // Postgres is down the desktop still gets a working lobby, just no
+      // board, rather than no chat at all.
+      let player = null
+      let board = null
+      if (PRIZES_ENABLED) {
+        try {
+          if (playerId) player = await prizes.identify({ playerId, nick })
+          board = await leaderboardState()
+        } catch (err) {
+          console.error('[leaderboard] unavailable for a joining client:', err)
+        }
+      }
 
       send(ws, {
         type: 'welcome',
@@ -389,7 +408,7 @@ wss.on('connection', (ws) => {
         you: { id: me.id, nick, playerId, wallet: player?.wallet ?? null },
         users: roster(),
         history,
-        leaderboard: leaderboardState(),
+        leaderboard: board,
       })
 
       const entry = { type: 'system', text: `${nick} has joined the chat.`, ts: Date.now() }
@@ -422,13 +441,23 @@ wss.on('connection', (ws) => {
         send(ws, { type: 'scoreResult', ok: false, error: 'prizes are not running', mode: msg.mode })
         return
       }
-      const result = prizes.submitScore({
-        playerId: me.playerId,
-        nick: me.nick,
-        mode: msg.mode,
-        seconds: msg.seconds,
-      })
-      send(ws, { type: 'scoreResult', ...result, mode: msg.mode })
+      try {
+        const result = await prizes.submitScore({
+          playerId: me.playerId,
+          nick: me.nick,
+          mode: msg.mode,
+          seconds: msg.seconds,
+        })
+        send(ws, { type: 'scoreResult', ...result, mode: msg.mode })
+      } catch (err) {
+        console.error('[leaderboard] score submission failed:', err)
+        send(ws, {
+          type: 'scoreResult',
+          ok: false,
+          error: 'the scoreboard is unavailable',
+          mode: msg.mode,
+        })
+      }
       return
     }
 
@@ -437,8 +466,17 @@ wss.on('connection', (ws) => {
         send(ws, { type: 'walletResult', ok: false, error: 'prizes are not running' })
         return
       }
-      const result = prizes.setWallet({ playerId: me.playerId, nick: me.nick, wallet: msg.wallet })
-      send(ws, { type: 'walletResult', ...result })
+      try {
+        const result = await prizes.setWallet({
+          playerId: me.playerId,
+          nick: me.nick,
+          wallet: msg.wallet,
+        })
+        send(ws, { type: 'walletResult', ...result })
+      } catch (err) {
+        console.error('[leaderboard] wallet update failed:', err)
+        send(ws, { type: 'walletResult', ok: false, error: 'the scoreboard is unavailable' })
+      }
       return
     }
 
@@ -492,7 +530,17 @@ if (PRIZES_ENABLED) {
   // The CLI approves and pays in its own process, writing to the same
   // database. Re-broadcast on a slow beat so open desktops see a prize
   // change from "awaiting" to "sent" without a refresh.
-  setInterval(() => broadcast({ type: 'leaderboard', state: leaderboardState() }), 15_000)
+  //
+  // Skipped when nobody is listening: this is a database read every 15
+  // seconds, and on Neon an idle project is one that can scale to zero.
+  setInterval(async () => {
+    if (clients.size === 0) return
+    try {
+      broadcast({ type: 'leaderboard', state: await leaderboardState() })
+    } catch (err) {
+      console.error('[leaderboard] periodic refresh failed:', err)
+    }
+  }, 15_000)
 }
 
 // New mints are pushed straight through to every open browser window.

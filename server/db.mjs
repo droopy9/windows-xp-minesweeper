@@ -135,9 +135,24 @@ export async function currentRound(lengthMs) {
   return startRound(lengthMs)
 }
 
+/**
+ * Closes a round, and says whether this caller is the one that closed it.
+ * Returns null when it was already settled.
+ *
+ * On one process that distinction never mattered. On Vercel there may be
+ * several instances, each running the scheduler, and they can reach the
+ * end of a round in the same second — the prize rows survive that
+ * (one per round and mode, enforced by the database) but without this
+ * every instance would also start a round of its own.
+ */
 export async function settleRound(id) {
   await init()
-  await query('UPDATE rounds SET settled_at = $1 WHERE id = $2', [Date.now(), id])
+  return hydrate(
+    await one(
+      'UPDATE rounds SET settled_at = $1 WHERE id = $2 AND settled_at IS NULL RETURNING *',
+      [Date.now(), id],
+    ),
+  )
 }
 
 export async function startRound(lengthMs) {

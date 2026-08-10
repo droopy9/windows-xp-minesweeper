@@ -7,9 +7,10 @@
  *
  * Run with:  node --test test/
  *
- * Every test uses a throwaway database under the OS temp directory —
- * DB_PATH is read by server/db.mjs — and a stubbed chain, so nothing
- * here can touch a real balance.
+ * The database is PGlite — real Postgres compiled to WASM, in-process,
+ * no server and no network — so these run the same SQL that ships to
+ * Neon without needing one. That is the point of the seam in sql.mjs.
+ * The chain is stubbed, so nothing here can touch a real balance.
  * ------------------------------------------------------------------ */
 
 import { after, before, describe, it } from 'node:test'
@@ -23,9 +24,12 @@ import { buildTransfer, fromBaseUnits, isTerminalError, toBaseUnits } from '../t
 import { UNKNOWN_GRACE_MS, batchProblems, resolveInFlight } from '../tools/queue.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'xp-treasury-'))
-process.env.DB_PATH = join(dir, 'test.db')
+// PGlite takes a directory, not a file. DATABASE_URL must stay unset or
+// sql.mjs would reach for Neon — and a developer with a .env loaded is
+// exactly who would otherwise run these against a real database.
+delete process.env.DATABASE_URL
+process.env.DB_PATH = join(dir, 'pgdata')
 
-/** Imported after DB_PATH is set, since the module opens the file eagerly. */
 const db = await import('../server/db.mjs')
 
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -85,7 +89,7 @@ describe('token amounts', () => {
 const WALLET = 'So11111111111111111111111111111111111111112'
 
 let roundSeq = 0
-function newPrize(overrides = {}) {
+async function newPrize(overrides = {}) {
   roundSeq += 1
   return db.addPrize({
     roundId: roundSeq,
@@ -101,14 +105,14 @@ function newPrize(overrides = {}) {
 }
 
 describe('prize records', () => {
-  before(() => {
+  before(async () => {
     // Rounds are referenced by prizes, so give the ids something to point at.
-    for (let i = 0; i < 40; i++) db.startRound(600_000)
+    for (let i = 0; i < 40; i++) await db.startRound(600_000)
   })
 
-  it('writes one prize per round and mode, however often settlement runs', () => {
-    const first = newPrize()
-    const again = db.addPrize({
+  it('writes one prize per round and mode, however often settlement runs', async () => {
+    const first = await newPrize()
+    const again = await db.addPrize({
       roundId: first.round_id,
       mode: 'beginner',
       playerId: 'someone-else',
@@ -124,67 +128,81 @@ describe('prize records', () => {
     assert.equal(again.nick, 'tester')
   })
 
-  it('approves only from awaiting or failed', () => {
-    const prize = newPrize()
-    assert.ok(db.approvePrize(prize.id))
-    assert.equal(db.getPrize(prize.id).status, 'approved')
+  it('approves only from awaiting or failed', async () => {
+    const prize = await newPrize()
+    assert.ok(await db.approvePrize(prize.id))
+    assert.equal((await db.getPrize(prize.id)).status, 'approved')
 
     // Already approved: a second approval must not re-open anything.
-    assert.equal(db.approvePrize(prize.id), null)
+    assert.equal(await db.approvePrize(prize.id), null)
 
-    db.markSent(prize.id, 'signature-1')
-    assert.equal(db.approvePrize(prize.id), null, 'a paid prize was re-approved')
+    await db.markSent(prize.id, 'signature-1')
+    assert.equal(await db.approvePrize(prize.id), null, 'a paid prize was re-approved')
   })
 
-  it('lets a failed prize be approved again, and clears the old error', () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
-    db.markFailed(prize.id, 'rpc exploded')
-    assert.equal(db.getPrize(prize.id).status, 'failed')
+  it('lets a failed prize be approved again, and clears the old error', async () => {
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
+    await db.markFailed(prize.id, 'rpc exploded')
+    assert.equal((await db.getPrize(prize.id)).status, 'failed')
 
-    const retried = db.approvePrize(prize.id)
+    const retried = await db.approvePrize(prize.id)
     assert.equal(retried.status, 'approved')
     assert.equal(retried.error, null, 'the previous error was left on a retried prize')
   })
 
-  it('records the signature before confirmation, and counts attempts', () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
+  it('records the signature before confirmation, and counts attempts', async () => {
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
 
-    const sending = db.markSending(prize.id, 'sig-abc')
+    const sending = await db.markSending(prize.id, 'sig-abc')
     assert.equal(sending.status, 'sending')
     assert.equal(sending.signature, 'sig-abc')
     assert.equal(sending.attempts, 1)
 
-    const secondAttempt = db.markSending(prize.id, 'sig-def')
+    const secondAttempt = await db.markSending(prize.id, 'sig-def')
     assert.equal(secondAttempt.attempts, 2)
   })
 
-  it('cannot be sent from a status that has not been approved', () => {
-    const prize = newPrize()
-    assert.equal(db.markSending(prize.id, 'sig'), null, 'an unapproved prize was sent')
-    assert.equal(db.markSent(prize.id, 'sig'), null, 'an unapproved prize was marked paid')
-    assert.equal(db.getPrize(prize.id).status, 'awaiting')
+  it('cannot be sent from a status that has not been approved', async () => {
+    const prize = await newPrize()
+    assert.equal(await db.markSending(prize.id, 'sig'), null, 'an unapproved prize was sent')
+    assert.equal(await db.markSent(prize.id, 'sig'), null, 'an unapproved prize was marked paid')
+    assert.equal((await db.getPrize(prize.id)).status, 'awaiting')
   })
 
-  it('only lets one of two concurrent operators win a transition', () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
+  it('only lets one of two concurrent operators win a transition', async () => {
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
 
-    const first = db.transitionPrize(prize.id, 'approved', 'sending')
-    const second = db.transitionPrize(prize.id, 'approved', 'sending')
+    // Genuinely concurrent, not merely sequential: both statements are in
+    // flight before either resolves, which is the case the guard is for.
+    const [first, second] = await Promise.all([
+      db.transitionPrize(prize.id, 'approved', 'sending'),
+      db.transitionPrize(prize.id, 'approved', 'sending'),
+    ])
 
-    assert.ok(first, 'the first transition failed')
-    assert.equal(second, null, 'two operators both moved the same prize')
+    const won = [first, second].filter(Boolean)
+    assert.equal(won.length, 1, 'two operators both moved the same prize')
   })
 
-  it('counts what actually moved, for a daily ceiling', () => {
-    const before = db.paidSince(0).total
-    const prize = newPrize({ amount: 250 })
-    db.approvePrize(prize.id)
-    db.markSending(prize.id, 'sig-paid')
-    db.markSent(prize.id, 'sig-paid')
-    assert.equal(db.paidSince(0).total, before + 250)
+  it('counts what actually moved, for a daily ceiling', async () => {
+    const before = (await db.paidSince(0)).total
+    const prize = await newPrize({ amount: 250 })
+    await db.approvePrize(prize.id)
+    await db.markSending(prize.id, 'sig-paid')
+    await db.markSent(prize.id, 'sig-paid')
+    assert.equal((await db.paidSince(0)).total, before + 250)
+  })
+
+  it('closes a round once, however many schedulers reach the end together', async () => {
+    const round = await db.startRound(600_000)
+
+    const [a, b] = await Promise.all([db.settleRound(round.id), db.settleRound(round.id)])
+
+    const winners = [a, b].filter(Boolean)
+    assert.equal(winners.length, 1, 'two instances both closed the same round')
+    assert.equal(await db.settleRound(round.id), null, 'a settled round was settled again')
   })
 })
 
@@ -205,78 +223,88 @@ describe('a payment interrupted in flight', () => {
   }
 
   it('never resends one that actually landed', async () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
-    db.markSending(prize.id, 'sig-confirmed')
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
+    await db.markSending(prize.id, 'sig-confirmed')
 
     const chain = stubChain('confirmed')
-    const result = await resolveInFlight(db.getPrize(prize.id), { db, chain })
+    const result = await resolveInFlight(await db.getPrize(prize.id), { db, chain })
 
     assert.equal(result.action, 'paid')
     assert.equal(chain.calls(), 1, 'the chain was not consulted')
 
-    const row = db.getPrize(prize.id)
+    const row = await db.getPrize(prize.id)
     assert.equal(row.status, 'sent')
     assert.equal(row.signature, 'sig-confirmed')
     assert.ok(row.paid_at > 0)
   })
 
   it('leaves one that is still confirming alone', async () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
-    db.markSending(prize.id, 'sig-pending')
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
+    await db.markSending(prize.id, 'sig-pending')
 
-    const result = await resolveInFlight(db.getPrize(prize.id), { db, chain: stubChain('pending') })
+    const result = await resolveInFlight(await db.getPrize(prize.id), {
+      db,
+      chain: stubChain('pending'),
+    })
 
     assert.equal(result.action, 'wait')
-    assert.equal(db.getPrize(prize.id).status, 'sending', 'a confirming payment was requeued')
+    assert.equal(
+      (await db.getPrize(prize.id)).status,
+      'sending',
+      'a confirming payment was requeued',
+    )
   })
 
   it('requeues one the chain rejected', async () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
-    db.markSending(prize.id, 'sig-failed')
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
+    await db.markSending(prize.id, 'sig-failed')
 
-    const result = await resolveInFlight(db.getPrize(prize.id), {
+    const result = await resolveInFlight(await db.getPrize(prize.id), {
       db,
       chain: stubChain('failed', '{"InstructionError":[0,"Custom"]}'),
     })
 
     assert.equal(result.action, 'retry')
-    assert.equal(db.getPrize(prize.id).status, 'approved')
+    assert.equal((await db.getPrize(prize.id)).status, 'approved')
   })
 
   it('waits before retrying a signature the RPC has not seen yet', async () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
-    db.markSending(prize.id, 'sig-unknown')
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
+    await db.markSending(prize.id, 'sig-unknown')
 
     // Submitted a moment ago: not knowing its fate yet is normal.
-    const fresh = await resolveInFlight(db.getPrize(prize.id), { db, chain: stubChain('unknown') })
+    const fresh = await resolveInFlight(await db.getPrize(prize.id), {
+      db,
+      chain: stubChain('unknown'),
+    })
     assert.equal(fresh.action, 'wait', 'a just-submitted payment was retried')
-    assert.equal(db.getPrize(prize.id).status, 'sending')
+    assert.equal((await db.getPrize(prize.id)).status, 'sending')
 
     // Long past the window in which its blockhash could still be valid.
-    const later = await resolveInFlight(db.getPrize(prize.id), {
+    const later = await resolveInFlight(await db.getPrize(prize.id), {
       db,
       chain: stubChain('unknown'),
       now: Date.now() + UNKNOWN_GRACE_MS + 1000,
     })
     assert.equal(later.action, 'retry')
-    assert.equal(db.getPrize(prize.id).status, 'approved')
+    assert.equal((await db.getPrize(prize.id)).status, 'approved')
   })
 
   it('requeues one that died before a signature existed', async () => {
-    const prize = newPrize()
-    db.approvePrize(prize.id)
-    db.transitionPrize(prize.id, 'approved', 'sending')
+    const prize = await newPrize()
+    await db.approvePrize(prize.id)
+    await db.transitionPrize(prize.id, 'approved', 'sending')
 
     const chain = stubChain('confirmed')
-    const result = await resolveInFlight(db.getPrize(prize.id), { db, chain })
+    const result = await resolveInFlight(await db.getPrize(prize.id), { db, chain })
 
     assert.equal(result.action, 'retry')
     assert.equal(chain.calls(), 0, 'the chain was asked about a signature that does not exist')
-    assert.equal(db.getPrize(prize.id).status, 'approved')
+    assert.equal((await db.getPrize(prize.id)).status, 'approved')
   })
 })
 

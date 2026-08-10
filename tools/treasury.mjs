@@ -239,9 +239,9 @@ async function check() {
 
   const { prizesByStatus } = await db()
   console.log('')
-  line('Awaiting approval', String(prizesByStatus(['awaiting']).length))
-  line('Approved, unpaid', String(prizesByStatus(['approved']).length))
-  const sending = prizesByStatus(['sending'])
+  line('Awaiting approval', String((await prizesByStatus(['awaiting'])).length))
+  line('Approved, unpaid', String((await prizesByStatus(['approved'])).length))
+  const sending = await prizesByStatus(['sending'])
   if (sending.length > 0) {
     line('In flight', C.yellow(`${sending.length} — run "pay" to resolve them`))
   }
@@ -319,7 +319,7 @@ async function listPrizes() {
     ? ['unclaimed', 'awaiting', 'approved', 'sending', 'sent', 'failed', 'rejected']
     : ['awaiting', 'approved', 'sending', 'failed']
 
-  const rows = prizesByStatus(statuses, 200)
+  const rows = await prizesByStatus(statuses, 200)
   console.log(
     `\n  Prize queue ${C.dim(ALL ? '(everything)' : '(open items — --all for the rest)')}\n`,
   )
@@ -361,7 +361,7 @@ async function approve() {
   const { approvePrize, prizesByStatus, getPrize } = await db()
 
   const targets = ALL
-    ? prizesByStatus(['awaiting']).map((p) => p.id)
+    ? (await prizesByStatus(['awaiting'])).map((p) => p.id)
     : positional.map(Number).filter(Number.isInteger)
 
   if (targets.length === 0) {
@@ -370,7 +370,7 @@ async function approve() {
 
   console.log('')
   for (const id of targets) {
-    const before = getPrize(id)
+    const before = await getPrize(id)
     if (!before) {
       console.log(`  ${C.red('✗')} #${id} does not exist`)
       continue
@@ -379,7 +379,7 @@ async function approve() {
       console.log(`  ${C.red('✗')} #${id} has no wallet — there is nobody to pay`)
       continue
     }
-    const row = approvePrize(id)
+    const row = await approvePrize(id)
     if (!row) {
       console.log(`  ${C.dim('-')} #${id} is "${before.status}", not awaiting or failed`)
       continue
@@ -396,14 +396,14 @@ async function reject() {
   const id = Number(positional[0])
   if (!Number.isInteger(id)) fail('usage: treasury.mjs reject <id> [reason]')
 
-  const before = getPrize(id)
+  const before = await getPrize(id)
   if (!before) fail(`#${id} does not exist`)
 
   const reason = positional.slice(1).join(' ')
   // Record the reason first; the status move is what makes it final.
-  if (reason) markFailed(id, reason)
+  if (reason) await markFailed(id, reason)
 
-  const row = transitionPrize(id, ['awaiting', 'approved', 'failed'], 'rejected')
+  const row = await transitionPrize(id, ['awaiting', 'approved', 'failed'], 'rejected')
   if (!row) fail(`#${id} is "${before.status}" and cannot be rejected`)
 
   console.log(`\n  ${C.green('✓')} #${id} rejected${reason ? `: ${reason}` : ''}\n`)
@@ -421,7 +421,7 @@ async function pay() {
   const only = flagValue('--id')
   const wanted = only ? [Number(only)] : null
 
-  const inFlight = dbApi.prizesByStatus(['sending'], 50)
+  const inFlight = await dbApi.prizesByStatus(['sending'], 50)
   if (inFlight.length > 0) {
     console.log(`\n  Resolving ${inFlight.length} in-flight payment(s)\n`)
     const chain = { signatureOutcome: (sig) => signatureOutcome(handle, sig) }
@@ -437,7 +437,7 @@ async function pay() {
     }
   }
 
-  let queue = dbApi.prizesByStatus(['approved'], 50)
+  let queue = await dbApi.prizesByStatus(['approved'], 50)
   if (wanted) queue = queue.filter((p) => wanted.includes(p.id))
 
   if (queue.length === 0) {
@@ -517,17 +517,21 @@ async function pay() {
         // Persisted before confirmation is awaited. If this process dies
         // in the next second, the next run finds the signature and asks
         // the chain rather than sending a second time.
-        onSignature: (sig) => {
-          dbApi.markSending(prize.id, sig)
+        // sendTransfer awaits this before it waits on confirmation, so
+        // the row carries the signature before the transaction can be
+        // known to have landed. That ordering is what stops a crash here
+        // becoming a second transfer — it has to stay awaited.
+        onSignature: async (sig) => {
+          await dbApi.markSending(prize.id, sig)
         },
       })
 
-      dbApi.markSent(prize.id, signature)
+      await dbApi.markSent(prize.id, signature)
       sent++
       console.log(`  ${C.green('✓')} #${prize.id}  ${prize.amount} ${SYMBOL}  ${C.dim(signature)}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      dbApi.markFailed(prize.id, message)
+      await dbApi.markFailed(prize.id, message)
       console.log(`  ${C.red('✗')} #${prize.id}  ${message}`)
       if (isTerminalError(message)) {
         console.log(`     ${C.dim('fix that before retrying; it will not retry on its own')}`)

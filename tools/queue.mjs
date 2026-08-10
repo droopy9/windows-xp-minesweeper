@@ -24,14 +24,14 @@
 export async function resolveInFlight(prize, { db, chain, now = Date.now() }) {
   if (!prize.signature) {
     // Died before a signature existed, so nothing was ever submitted.
-    db.transitionPrize(prize.id, 'sending', 'approved')
+    await db.transitionPrize(prize.id, 'sending', 'approved')
     return { action: 'retry', reason: 'no signature was recorded' }
   }
 
   const outcome = await chain.signatureOutcome(prize.signature)
 
   if (outcome.state === 'confirmed') {
-    db.markSent(prize.id)
+    await db.markSent(prize.id)
     return { action: 'paid', signature: prize.signature }
   }
 
@@ -40,7 +40,7 @@ export async function resolveInFlight(prize, { db, chain, now = Date.now() }) {
   }
 
   if (outcome.state === 'failed') {
-    db.transitionPrize(prize.id, 'sending', 'approved')
+    await db.transitionPrize(prize.id, 'sending', 'approved')
     return { action: 'retry', reason: `failed on chain: ${outcome.error ?? 'unknown'}` }
   }
 
@@ -55,7 +55,7 @@ export async function resolveInFlight(prize, { db, chain, now = Date.now() }) {
     return { action: 'wait', reason: 'submitted moments ago; its fate is not yet knowable' }
   }
 
-  db.transitionPrize(prize.id, 'sending', 'approved')
+  await db.transitionPrize(prize.id, 'sending', 'approved')
   return { action: 'retry', reason: 'never landed and can no longer be valid' }
 }
 

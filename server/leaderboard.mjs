@@ -62,14 +62,25 @@ export function onChange(fn) {
  * State
  * ------------------------------------------------------------------ */
 
-export function state() {
-  const round = currentRound(ROUND_MS)
+export async function state() {
+  const round = await currentRound(ROUND_MS)
+
+  // Eight queries, and against Neon each one is its own HTTP round trip.
+  // Awaited in sequence that is eight latencies for a payload the socket
+  // pushes on every score; issued together it is one.
+  const [boardRows, allTimeRows, prizes, totals] = await Promise.all([
+    Promise.all(MODES.map((mode) => board(round.id, mode, 10))),
+    Promise.all(MODES.map((mode) => allTime(mode, 10))),
+    recentPrizes(9),
+    stats(),
+  ])
+
   const boards = {}
   const allTimeBoards = {}
-  for (const mode of MODES) {
-    boards[mode] = board(round.id, mode, 10)
-    allTimeBoards[mode] = allTime(mode, 10)
-  }
+  MODES.forEach((mode, i) => {
+    boards[mode] = boardRows[i]
+    allTimeBoards[mode] = allTimeRows[i]
+  })
 
   return {
     round: {
@@ -80,28 +91,37 @@ export function state() {
     },
     boards,
     allTime: allTimeBoards,
-    prizes: recentPrizes(9),
+    prizes,
     payouts: payoutStatus(),
     token: TOKEN_SYMBOL,
     amounts: PRIZE_AMOUNTS,
-    totals: stats(),
+    totals,
   }
 }
 
-function push() {
-  broadcast({ type: 'leaderboard', state: state() })
+/**
+ * Telling everyone is not part of the thing that happened. A score that
+ * was recorded stays recorded even if reading the board back fails, so
+ * this reports rather than throws.
+ */
+async function push() {
+  try {
+    broadcast({ type: 'leaderboard', state: await state() })
+  } catch (err) {
+    console.error('[leaderboard] could not broadcast state:', err)
+  }
 }
 
 /* ------------------------------------------------------------------ *
  * Player actions
  * ------------------------------------------------------------------ */
 
-export function identify({ playerId, nick }) {
+export async function identify({ playerId, nick }) {
   if (typeof playerId !== 'string' || playerId.length < 8 || playerId.length > 64) return null
   return upsertPlayer({ id: playerId, nick: nick || 'Anonymous' })
 }
 
-export function setWallet({ playerId, nick, wallet }) {
+export async function setWallet({ playerId, nick, wallet }) {
   if (typeof playerId !== 'string' || !playerId) {
     return { ok: false, error: 'unknown player' }
   }
@@ -109,12 +129,12 @@ export function setWallet({ playerId, nick, wallet }) {
     return { ok: false, error: 'That is not a valid Solana address.' }
   }
   const normalised = normaliseWallet(wallet)
-  upsertPlayer({ id: playerId, nick: nick || 'Anonymous', wallet: normalised })
-  push()
+  await upsertPlayer({ id: playerId, nick: nick || 'Anonymous', wallet: normalised })
+  await push()
   return { ok: true, wallet: normalised }
 }
 
-export function submitScore({ playerId, nick, mode, seconds }) {
+export async function submitScore({ playerId, nick, mode, seconds }) {
   if (!MODES.includes(mode)) return { ok: false, error: 'unknown mode' }
   if (typeof playerId !== 'string' || playerId.length < 8) {
     return { ok: false, error: 'unknown player' }
@@ -127,14 +147,14 @@ export function submitScore({ playerId, nick, mode, seconds }) {
   if (value < FLOOR[mode]) {
     return { ok: false, error: `a ${mode} board cannot be cleared in ${value}s` }
   }
-  if (scoresSince(playerId, Date.now() - RATE_WINDOW_MS) >= RATE_MAX) {
+  if ((await scoresSince(playerId, Date.now() - RATE_WINDOW_MS)) >= RATE_MAX) {
     return { ok: false, error: 'too many submissions, slow down' }
   }
 
-  const player = upsertPlayer({ id: playerId, nick: nick || 'Anonymous' })
-  const round = currentRound(ROUND_MS)
-  addScore({ roundId: round.id, playerId, nick: player.nick, mode, seconds: value })
-  push()
+  const player = await upsertPlayer({ id: playerId, nick: nick || 'Anonymous' })
+  const round = await currentRound(ROUND_MS)
+  await addScore({ roundId: round.id, playerId, nick: player.nick, mode, seconds: value })
+  await push()
   return { ok: true, roundId: round.id }
 }
 
@@ -142,20 +162,20 @@ export function submitScore({ playerId, nick, mode, seconds }) {
  * Settlement
  * ------------------------------------------------------------------ */
 
-export function settleNow() {
-  const round = currentRound(ROUND_MS)
+export async function settleNow() {
+  const round = await currentRound(ROUND_MS)
 
   for (const mode of MODES) {
-    const [winner] = board(round.id, mode, 1)
+    const [winner] = await board(round.id, mode, 1)
     if (!winner) continue
 
-    const player = getPlayer(winner.player_id)
+    const player = await getPlayer(winner.player_id)
     const wallet = player?.wallet ?? null
     const amount = prizeFor(mode)
 
     // addPrize is a no-op when this round and mode already have a row,
     // so settling twice cannot create a second obligation.
-    const prize = addPrize({
+    const prize = await addPrize({
       roundId: round.id,
       mode,
       playerId: winner.player_id,
@@ -176,35 +196,48 @@ export function settleNow() {
     }
   }
 
-  settleRound(round.id)
-  startRound(ROUND_MS)
-  push()
+  // Only whoever actually closes the round opens the next one. Several
+  // instances can arrive here together; settleRound returns null to all
+  // but one of them, and without that check each would start a round.
+  const settled = await settleRound(round.id)
+  if (settled) await startRound(ROUND_MS)
+  await push()
 }
 
 /**
  * The prize queue moves when an operator runs the CLI, so the server
  * only needs to notice that it changed and tell the browsers.
  */
-export function refresh() {
-  push()
+export async function refresh() {
+  await push()
 }
 
 let timer = null
+let stopped = false
 
 export function startScheduler() {
-  const tick = () => {
+  stopped = false
+
+  const tick = async () => {
     try {
-      const round = currentRound(ROUND_MS)
-      if (Date.now() >= round.ends_at) settleNow()
+      const round = await currentRound(ROUND_MS)
+      if (Date.now() >= round.ends_at) await settleNow()
     } catch (err) {
       console.error('[round] settlement failed:', err)
+    } finally {
+      // Re-armed only once the awaited work is finished. A settlement
+      // slower than the interval must not have a second tick running
+      // through it, and the stopped flag covers a stop that lands while
+      // one is still in flight.
+      if (!stopped) timer = setTimeout(tick, 2000)
     }
-    timer = setTimeout(tick, 2000)
   }
+
   tick()
 }
 
 export function stopScheduler() {
+  stopped = true
   if (timer) clearTimeout(timer)
   timer = null
 }
