@@ -131,7 +131,7 @@ if (cmd === 'new') {
 
   Then fund that address with the token and a little SOL, and run:
 
-    node tools/treasury.mjs check
+    bun run treasury check
 `)
   process.exit(0)
 }
@@ -160,7 +160,7 @@ function requireChain() {
   const problems = []
   if (!RPC) problems.push('SOLANA_RPC_URL is not set')
   if (!MINT) problems.push('WINDOWS_TOKEN_MINT is not set — launch the token first')
-  if (!SECRET) problems.push('TREASURY_SECRET_KEY is not set — run: node tools/treasury.mjs new')
+  if (!SECRET) problems.push('TREASURY_SECRET_KEY is not set — run: bun run treasury new')
   if (problems.length) {
     console.error('')
     for (const p of problems) console.error(`  ${C.red('✗')} ${p}`)
@@ -180,7 +180,7 @@ async function check() {
   const problems = []
   if (!RPC) problems.push('SOLANA_RPC_URL is not set')
   if (!MINT) problems.push('WINDOWS_TOKEN_MINT is not set — the token must exist first')
-  if (!SECRET) problems.push('TREASURY_SECRET_KEY is not set — run: node tools/treasury.mjs new')
+  if (!SECRET) problems.push('TREASURY_SECRET_KEY is not set — run: bun run treasury new')
 
   if (problems.length) {
     for (const p of problems) console.log(`  ${C.red('✗')} ${p}`)
@@ -350,7 +350,7 @@ async function listPrizes() {
     .reduce((sum, p) => sum + p.amount, 0)
 
   console.log(`\n  ${C.bold(`${owed} ${SYMBOL}`)} across ${rows.length} open item(s)`)
-  console.log(`  ${C.dim('approve with: node tools/treasury.mjs approve <id...>')}\n`)
+  console.log(`  ${C.dim('approve with: bun run treasury approve <id...>')}\n`)
 }
 
 /* ------------------------------------------------------------------ *
@@ -388,7 +388,7 @@ async function approve() {
       `  ${C.green('✓')} #${id} approved — ${row.amount} ${SYMBOL} to ${short(row.wallet)}`,
     )
   }
-  console.log(`\n  ${C.dim('send them with: node tools/treasury.mjs pay')}\n`)
+  console.log(`\n  ${C.dim('send them with: bun run treasury pay')}\n`)
 }
 
 async function reject() {

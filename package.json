@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "music": "node tools/make-music.mjs",
-    "treasury": "node tools/treasury.mjs",
+    "treasury": "node --env-file-if-exists=.env tools/treasury.mjs",
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {

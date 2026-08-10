@@ -111,14 +111,14 @@ cannot create a second obligation either.
 ### Running a payout
 
 ```bash
-node tools/treasury.mjs new                 # generate a treasury keypair
-node tools/treasury.mjs inspect <mint>      # can prizes be paid in this token?
-node tools/treasury.mjs check               # verify config against the chain
-node tools/treasury.mjs prizes              # the queue
-node tools/treasury.mjs approve 7 8         # release two, or --all
-node tools/treasury.mjs reject 9 "faked"    # decline one
-node tools/treasury.mjs pay                 # send everything approved
-node tools/treasury.mjs send <wallet> 100   # a one-off, outside the queue
+bun run treasury new                 # generate a treasury keypair
+bun run treasury inspect <mint>      # can prizes be paid in this token?
+bun run treasury check               # verify config against the chain
+bun run treasury prizes              # the queue
+bun run treasury approve 7 8         # release two, or --all
+bun run treasury reject 9 "faked"    # decline one
+bun run treasury pay                 # send everything approved
+bun run treasury send <wallet> 100   # a one-off, outside the queue
 ```
 
 `pay` prints the whole batch, the treasury balance and the SOL on hand, then asks you to type
@@ -129,7 +129,7 @@ above `MAX_PRIZE`, or if there is not enough SOL to open token accounts for the 
 ### What the treasury needs
 
 1. **The token to exist.** On pump.fun the mint address only appears once it is live.
-2. **A treasury keypair** — `node tools/treasury.mjs new` prints the secret once and writes
+2. **A treasury keypair** — `bun run treasury new` prints the secret once and writes
    nothing to disk. Put it in `.env`, which is git-ignored.
 3. **Tokens in the treasury's associated account** for that mint.
 4. **SOL in the treasury.** Not just for fees: the first time any given winner is paid, a
@@ -137,7 +137,7 @@ above `MAX_PRIZE`, or if there is not enough SOL to open token accounts for the 
    payouts fail while the token balance still looks healthy.
 5. **A real RPC endpoint.** The public mainnet RPC is rate-limited hard.
 
-`node tools/treasury.mjs check` verifies all of it against the live chain and reports how many
+`bun run treasury check` verifies all of it against the live chain and reports how many
 rounds the current balances fund.
 
 ### pump.fun tokens are Token-2022

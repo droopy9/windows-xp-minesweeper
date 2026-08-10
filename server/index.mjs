@@ -725,7 +725,7 @@ if (!process.env.VERCEL) {
     )
     // Worth saying on every boot: this process cannot sign anything.
     console.log('  payouts are operator-approved — this server holds no key and sends nothing.')
-    console.log('  review and pay with: node tools/treasury.mjs prizes')
+    console.log('  review and pay with: bun run treasury prizes')
   })
 }
 

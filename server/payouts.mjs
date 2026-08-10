@@ -9,9 +9,9 @@
  * has nothing to sign with. Payment lives in tools/chain.mjs, reached
  * only by an operator running the CLI:
  *
- *   node tools/treasury.mjs prizes     see who is owed what
- *   node tools/treasury.mjs approve 7  release one prize
- *   node tools/treasury.mjs pay        send everything approved
+ *   bun run treasury prizes     see who is owed what
+ *   bun run treasury approve 7  release one prize
+ *   bun run treasury pay        send everything approved
  *
  * Winners are recorded either way. Nothing is transferred until a human
  * approves it, which is what keeps a fabricated time from being able to

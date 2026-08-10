@@ -88,7 +88,7 @@ async function ensureUniquePrizes() {
   // than running without it. Say so loudly and leave the rows alone.
   console.warn(
     `[db] ${duplicates.length} duplicate prize row(s) predate the unique index; ` +
-      'it was not created. Resolve them with: node tools/treasury.mjs prizes',
+      'it was not created. Resolve them with: bun run treasury prizes',
   )
 }
 
