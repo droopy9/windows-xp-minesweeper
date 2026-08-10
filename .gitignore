@@ -7,3 +7,4 @@ server/data/
 *.tsbuildinfo
 .DS_Store
 .tmpcheck/
+.vercel/

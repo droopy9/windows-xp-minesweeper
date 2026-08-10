@@ -8,6 +8,20 @@
       "maxDuration": 300
     }
   },
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "www.nostalgicxp.xyz" }],
+      "destination": "https://nostalgicxp.xyz/",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.nostalgicxp.xyz" }],
+      "destination": "https://nostalgicxp.xyz/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     { "source": "/ws", "destination": "/api/index" },
     { "source": "/api/pump/:path*", "destination": "/api/index" },
