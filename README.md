@@ -207,10 +207,15 @@ a function frozen between requests cannot hold one; reading a short sorted set o
 is what survives being frozen. An instance with nobody connected polls nothing. The cost is
 that a message reaches the sender's own instance at once and everyone else within a second.
 
-**The live mint feed is off on Vercel.** Holding a socket to pumpportal needs a process that
-stays awake, and only the instance holding it could push anything anyway. The board still
-fills and stays current through the REST proxy — what is lost is the green `NEW` outline on a
-coin that landed seconds ago, and the lamp beside the wordmark says so.
+**The live mint feed is off on Vercel by default.** Holding a socket to pumpportal needs a
+process that stays awake; every cold start would open another one, and only the instance
+holding it could push anything anyway. The board still fills and stays current through the
+REST proxy — what is lost is the green `NEW` outline on a coin that landed seconds ago, and
+the lamp beside the wordmark says which of the two you are getting.
+
+Set `PUMP_LIVE=true` to hold the socket anyway. While a browser is connected the instance is
+alive and it does work; you are trading a connection per cold start for the `NEW` cards.
+`PUMP_LIVE=false` turns it off on a long-lived host too.
 
 Whichever you pick, `tools/` stays on your machine. The host never sees `TREASURY_SECRET_KEY`.
 

@@ -55,9 +55,16 @@ const leaderboardState = async () => (prizes ? prizes.state() : null)
 // read-only filesystem, so the static branch below is skipped there.
 const SERVE_STATIC = !process.env.VERCEL
 
-// Whether this process can hold a socket open to pumpportal. See the
-// live feed section at the foot of this file.
-const PUMP_LIVE = !process.env.VERCEL
+/*
+ * Whether this process holds a socket open to pumpportal. See the live
+ * feed section at the foot of this file for why that is off by default
+ * on Vercel. PUMP_LIVE overrides the guess in either direction, because
+ * "can a function keep this up" is a judgement about a deployment and
+ * not something this file can actually know.
+ */
+const PUMP_LIVE = process.env.PUMP_LIVE
+  ? process.env.PUMP_LIVE === 'true'
+  : !process.env.VERCEL
 
 const PORT = Number(process.env.PORT ?? 8787)
 const PUMP_API = 'https://frontend-api-v3.pump.fun'
